@@ -122,7 +122,7 @@ const locale: Locale = {
   'perf.clock': '時刻と録画',
   'perf.access': 'FPS の表示には Xbox Game Bar と同じく Windows の許可が一度だけ必要です',
   'perf.allow': '許可する',
-  'perf.signIn': 'Windows からサインアウトして再度サインインすると FPS が表示されます',
+  'perf.signIn': 'Windows からサインアウトして再度サインイン（または PC を再起動）すると FPS が表示されます',
   'set.appearance': '外観',
   'set.system': 'システム',
 

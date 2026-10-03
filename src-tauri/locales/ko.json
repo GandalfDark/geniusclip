@@ -21,6 +21,8 @@
   "perf.ms": "ms",
   "perf.gb": "GB",
   "perf.ram": "RAM",
+  "perf.signInAgain": "FPS: Windows에 다시 로그인",
+  "perf.noAccess": "FPS: 설정에서 허용하세요",
   "ov.perf-on": "게임 내 정보 켜짐",
   "ov.perf-on.sub": "전체 화면 게임 위에 표시됩니다",
   "ov.perf-off": "게임 내 정보 꺼짐",

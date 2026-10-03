@@ -122,7 +122,7 @@ const locale: Locale = {
   'perf.clock': 'Time and recording',
   'perf.access': 'FPS needs a one-time permission from Windows, like Xbox Game Bar’s',
   'perf.allow': 'Allow',
-  'perf.signIn': 'Sign out of Windows and back in, and FPS will show',
+  'perf.signIn': 'Sign out of Windows and back in (or restart the PC), and FPS will show',
   'set.appearance': 'Appearance',
   'set.system': 'System',
 

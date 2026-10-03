@@ -122,7 +122,7 @@ const locale: Locale = {
   'perf.clock': 'Saat ve kayıt',
   'perf.access': 'FPS için Xbox Game Bar’daki gibi tek seferlik Windows izni gerekir',
   'perf.allow': 'İzin ver',
-  'perf.signIn': 'Windows’tan çıkış yapıp tekrar girin, FPS görünecek',
+  'perf.signIn': 'Windows’tan çıkış yapıp tekrar girin (veya bilgisayarı yeniden başlatın), FPS görünecek',
   'set.appearance': 'Görünüm',
   'set.system': 'Sistem',
 

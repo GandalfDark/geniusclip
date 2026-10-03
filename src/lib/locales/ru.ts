@@ -122,7 +122,7 @@ export const strings = {
   'perf.clock': 'Часы и запись',
   'perf.access': 'Для FPS нужно разовое разрешение Windows — как у Xbox Game Bar',
   'perf.allow': 'Разрешить',
-  'perf.signIn': 'Выйдите из Windows и войдите снова — тогда появится FPS',
+  'perf.signIn': 'Выйдите из учётной записи Windows и войдите снова (или перезагрузите компьютер) — тогда появится FPS',
   'set.appearance': 'Вид',
   'set.system': 'Система',
 

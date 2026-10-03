@@ -122,7 +122,7 @@ const locale: Locale = {
   'perf.clock': 'Ora e registrazione',
   'perf.access': 'Gli FPS richiedono un permesso una tantum di Windows, come la Xbox Game Bar',
   'perf.allow': 'Consenti',
-  'perf.signIn': 'Esci da Windows e rientra per vedere gli FPS',
+  'perf.signIn': 'Esci da Windows e rientra (o riavvia il PC) per vedere gli FPS',
   'set.appearance': 'Aspetto',
   'set.system': 'Sistema',
 

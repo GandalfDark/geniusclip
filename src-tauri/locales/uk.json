@@ -21,6 +21,8 @@
   "perf.ms": "мс",
   "perf.gb": "ГБ",
   "perf.ram": "ОЗП",
+  "perf.signInAgain": "FPS: перезайдіть у Windows",
+  "perf.noAccess": "FPS: дозвольте в налаштуваннях",
   "ov.perf-on": "Показники в грі увімкнено",
   "ov.perf-on.sub": "Видно поверх ігор на весь екран",
   "ov.perf-off": "Показники в грі вимкнено",

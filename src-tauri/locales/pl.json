@@ -21,6 +21,8 @@
   "perf.ms": "ms",
   "perf.gb": "GB",
   "perf.ram": "RAM",
+  "perf.signInAgain": "FPS: zaloguj się ponownie do Windows",
+  "perf.noAccess": "FPS: zezwól w ustawieniach",
   "ov.perf-on": "Statystyki w grze włączone",
   "ov.perf-on.sub": "Widoczne nad grami pełnoekranowymi",
   "ov.perf-off": "Statystyki w grze wyłączone",

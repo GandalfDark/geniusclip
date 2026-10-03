@@ -21,6 +21,8 @@
   "perf.ms": "毫秒",
   "perf.gb": "GB",
   "perf.ram": "内存",
+  "perf.signInAgain": "FPS：请重新登录 Windows",
+  "perf.noAccess": "FPS：请在设置中允许",
   "ov.perf-on": "游戏内数据已开启",
   "ov.perf-on.sub": "显示在全屏游戏上方",
   "ov.perf-off": "游戏内数据已关闭",

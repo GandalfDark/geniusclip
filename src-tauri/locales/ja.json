@@ -21,6 +21,8 @@
   "perf.ms": "ms",
   "perf.gb": "GB",
   "perf.ram": "RAM",
+  "perf.signInAgain": "FPS: Windows に再サインイン",
+  "perf.noAccess": "FPS: 設定で許可してください",
   "ov.perf-on": "ゲーム内の情報をオン",
   "ov.perf-on.sub": "全画面のゲームの上に表示されます",
   "ov.perf-off": "ゲーム内の情報をオフ",

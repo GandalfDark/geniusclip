@@ -122,7 +122,7 @@ const locale: Locale = {
   'perf.clock': '时间和录制',
   'perf.access': '显示 FPS 需要 Windows 一次性授权，与 Xbox Game Bar 相同',
   'perf.allow': '允许',
-  'perf.signIn': '注销 Windows 后重新登录即可显示 FPS',
+  'perf.signIn': '注销 Windows 后重新登录（或重启电脑）即可显示 FPS',
   'set.appearance': '外观',
   'set.system': '系统',
 

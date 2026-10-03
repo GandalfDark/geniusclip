@@ -96,6 +96,8 @@ struct View {
     show_clock: bool,
     /// None: no access to frame rates (Settings asks for it).
     rate: Option<Option<Rate>>,
+    /// Shown instead of the frame rate without access: what to do.
+    no_access: &'static str,
     frames: Vec<f32>,
     stats: Option<Stats>,
     dot: u32,
@@ -256,6 +258,7 @@ impl Loop {
             (s.perf_overlay.clone(), s.lang(), s.accent.clone())
         };
         let wants_fps = p.fps || p.style == "fps";
+        let mut no_access = "";
         let rate = if wants_fps {
             let access = match self.access {
                 Some((a, at)) if at.elapsed() < ACCESS_RECHECK => a,
@@ -275,6 +278,8 @@ impl Loop {
                 }
                 Some(fps::rate())
             } else {
+                // A bare dash would leave a friend guessing.
+                no_access = t(lang, if access == Access::SignInAgain { "perf.signInAgain" } else { "perf.noAccess" });
                 None
             }
         } else {
@@ -317,6 +322,7 @@ impl Loop {
             ms: t(lang, "perf.ms"),
             gb: t(lang, "perf.gb"),
             ram: t(lang, "perf.ram"),
+            no_access,
         }
     }
 
@@ -498,9 +504,12 @@ impl Renderer {
             "fps" => {
                 // The number alone, a size up.
                 let mut line = Line::new();
-                let text = fps_text(&v.rate).map(|(s, _)| s).unwrap_or_else(|| "—".into());
+                let (text, format) = match fps_text(&v.rate) {
+                    Some((s, _)) => (s, &mid),
+                    None => (v.no_access.to_string(), &small),
+                };
                 line.push_colored(&text, FPS_COLOR);
-                let (lay, w, h) = self.layout(&line, &mid)?;
+                let (lay, w, h) = self.layout(&line, format)?;
                 items.push(Item::Text(lay, w, h));
             }
             "panel" => {
@@ -520,7 +529,7 @@ impl Renderer {
                             items.push(Item::Text(lay, w, h));
                         }
                         None => {
-                            head.push("FPS —");
+                            head.push(v.no_access);
                             let (lay, w, h) = self.layout(&head, &small)?;
                             items.push(Item::Text(lay, w, h));
                         }
@@ -575,7 +584,7 @@ impl Renderer {
                                 l.push(&format!(" · {:.1} {}", r.frame_ms, v.ms));
                             }
                         }
-                        None => l.push("FPS —"),
+                        None => l.push(v.no_access),
                     }
                 }
                 if let Some(s) = &v.stats {
@@ -730,6 +739,7 @@ mod tests {
                     ms: "мс",
                     gb: "ГБ",
                     ram: "ОЗУ",
+                    no_access: "FPS: перезайдите в Windows",
                 };
                 let mut r = Renderer::new().unwrap();
                 r.frame(hwnd, &v, mon).unwrap();
