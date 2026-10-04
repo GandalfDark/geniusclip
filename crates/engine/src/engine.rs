@@ -835,6 +835,9 @@ fn retry_delay(failures: u32) -> Duration {
     })
 }
 
+/// Keyframe interval while nothing on screen moves (see `key_still`).
+const KEY_STILL_SECONDS: i64 = 4;
+
 /// How often the display setup is compared while capture fails to start.
 const SETUP_CHECK: Duration = Duration::from_secs(2);
 
@@ -1101,7 +1104,11 @@ fn video_thread(
     // Encoding runs on its own thread so a slow encoder call (Media
     // Foundation can block for tens of ms) never delays frame capture.
     let pool = enc.pool();
-    let (enc_tx, enc_rx) = bounded::<EncodeJob>(8);
+    // Each queued frame holds an NV12 surface (5 MB at 1440p, in RAM and in
+    // video memory): GPU encoders keep up with a few; Media Foundation can
+    // block for tens of ms and gets more slack.
+    let queue = if enc.name.ends_with("_mf") { 8 } else { 4 };
+    let (enc_tx, enc_rx) = bounded::<EncodeJob>(queue);
     let cut = Arc::new(AtomicBool::new(false));
     let handle = {
         let (shared, cut) = (shared.clone(), cut.clone());
@@ -1160,6 +1167,13 @@ fn video_thread(
     let max_gap = fps.div_ceil(MIN_FPS) as i64;
     let small_gap = fps.div_ceil(SMALL_CHANGE_FPS) as i64;
     let key_every = fps as i64;
+    // On a still screen keyframes come further apart: each holds the whole
+    // picture, most of a still replay's bytes (a 1440p desktop: ~200 KB a
+    // second against ~1 KB frames). Clips still start where asked: frames
+    // before their start are hidden by the MP4 edit list.
+    let key_still = fps as i64 * KEY_STILL_SECONDS;
+    // The picture changed (more than a caret) since the last keyframe.
+    let mut moved = true;
     // An image not encoded yet: new desktop or pointer, hold start or end,
     // or a frame asked for (a clip ends now).
     let mut need = true;
@@ -1309,6 +1323,7 @@ fn video_thread(
                 if std::mem::take(&mut dirty) {
                     if std::mem::take(&mut big) {
                         need = true;
+                        moved = true;
                     } else {
                         need_small = true;
                     }
@@ -1323,7 +1338,7 @@ fn video_thread(
         mark(1, &mut lap, &mut prof);
         prof_ticks += 1;
         if let Some(inp) = held.as_ref().or(input.as_ref()) {
-            let key_due = vfr && last_key.is_none_or(|k| tick - k >= key_every);
+            let key_due = vfr && last_key.is_none_or(|k| tick - k >= if moved { key_every } else { key_still });
             let send = !vfr
                 || need
                 || key_due
@@ -1354,6 +1369,7 @@ fn video_thread(
                         Ok(()) => {
                             if key {
                                 last_key = Some(tick);
+                                moved = false;
                             }
                             true
                         }
