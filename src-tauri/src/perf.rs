@@ -37,8 +37,8 @@ const STATS_EVERY: Duration = Duration::from_millis(950);
 /// same (a game switching to fullscreen after it starts).
 const RECHECK_GAME: Duration = Duration::from_secs(3);
 /// Away from games this long: the frame rate session, counters and the
-/// renderer are let go of.
-const IDLE_RELEASE: Duration = Duration::from_secs(10);
+/// renderer are let go of (a minute, so a quick alt-tab keeps them).
+const IDLE_RELEASE: Duration = Duration::from_secs(60);
 const ACCESS_RECHECK: Duration = Duration::from_secs(10);
 
 const TEXT: u32 = 0xe8e8ea;
@@ -423,7 +423,9 @@ impl Renderer {
         let d2d: ID2D1Factory = D2D1CreateFactory(D2D1_FACTORY_TYPE_SINGLE_THREADED, None)?;
         let dw: IDWriteFactory = DWriteCreateFactory(DWRITE_FACTORY_TYPE_SHARED)?;
         let props = D2D1_RENDER_TARGET_PROPERTIES {
-            r#type: D2D1_RENDER_TARGET_TYPE_DEFAULT,
+            // Drawn on the CPU: a small image a few times a second needs no
+            // GPU device (driver memory) nor a readback from it.
+            r#type: D2D1_RENDER_TARGET_TYPE_SOFTWARE,
             pixelFormat: D2D1_PIXEL_FORMAT { format: DXGI_FORMAT_B8G8R8A8_UNORM, alphaMode: D2D1_ALPHA_MODE_PREMULTIPLIED },
             dpiX: 96.0,
             dpiY: 96.0,

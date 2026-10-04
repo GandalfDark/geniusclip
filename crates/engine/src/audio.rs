@@ -571,10 +571,15 @@ impl CaptureSession {
     }
 }
 
+/// Sleeps `d`, waking every 250 ms at most to see whether to stop.
 fn sleep_unless(stop: &AtomicBool, d: Duration) {
     let until = Instant::now() + d;
-    while !stop.load(Ordering::Relaxed) && Instant::now() < until {
-        std::thread::sleep(Duration::from_millis(50));
+    while !stop.load(Ordering::Relaxed) {
+        let left = until.saturating_duration_since(Instant::now());
+        if left.is_zero() {
+            break;
+        }
+        std::thread::sleep(left.min(Duration::from_millis(250)));
     }
 }
 

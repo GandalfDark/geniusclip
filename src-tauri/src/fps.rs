@@ -134,9 +134,9 @@ fn properties() -> Vec<u64> {
     buf
 }
 
-/// Enables a provider for only the listed events (and, for the user-mode
-/// runtimes, only the followed process: filtered where they are logged).
-unsafe fn enable(control: CONTROLTRACE_HANDLE, provider: &GUID, keywords: u64, ids: &[u16], pid: Option<u32>) -> WIN32_ERROR {
+/// Enables a provider for only the listed events (filtered where they are
+/// logged), from every process: `on_event` keeps the followed one's.
+unsafe fn enable(control: CONTROLTRACE_HANDLE, provider: &GUID, keywords: u64, ids: &[u16]) -> WIN32_ERROR {
     // EVENT_FILTER_EVENT_ID with `ids.len()` entries.
     let mut ev = vec![0u8; 4 + 2 * ids.len()];
     ev[0] = 1; // FilterIn
@@ -144,11 +144,7 @@ unsafe fn enable(control: CONTROLTRACE_HANDLE, provider: &GUID, keywords: u64, i
     for (i, id) in ids.iter().enumerate() {
         ev[4 + 2 * i..6 + 2 * i].copy_from_slice(&id.to_le_bytes());
     }
-    let pid_buf = pid.map(|p| p.to_le_bytes());
-    let mut filters = vec![EVENT_FILTER_DESCRIPTOR { Ptr: ev.as_ptr() as u64, Size: ev.len() as u32, Type: EVENT_FILTER_TYPE_EVENT_ID }];
-    if let Some(p) = &pid_buf {
-        filters.push(EVENT_FILTER_DESCRIPTOR { Ptr: p.as_ptr() as u64, Size: 4, Type: EVENT_FILTER_TYPE_PID });
-    }
+    let mut filters = [EVENT_FILTER_DESCRIPTOR { Ptr: ev.as_ptr() as u64, Size: ev.len() as u32, Type: EVENT_FILTER_TYPE_EVENT_ID }];
     let params = ENABLE_TRACE_PARAMETERS {
         Version: ENABLE_TRACE_PARAMETERS_VERSION_2,
         EnableFilterDesc: filters.as_mut_ptr(),
@@ -173,26 +169,24 @@ pub fn follow(pid: u32) -> anyhow::Result<()> {
             f.pid = pid;
             f.api.clear();
             f.kernel.iter_mut().for_each(VecDeque::clear);
+            log::info!("fps: following process {pid}");
         }
     }
+    // One session for whichever process is followed: switching between a
+    // game and its launcher or a second fullscreen app only changes the
+    // process `on_event` keeps, without restarting it (and losing frames).
     let mut state = SESSION_STATE.lock();
-    // The runtimes filter by process where they log: a new game needs the
-    // session started again.
-    if state.as_ref().is_some_and(|s| !s.thread.is_finished()) && FOLLOWED.load(Ordering::Relaxed) == pid {
+    if state.as_ref().is_some_and(|s| !s.thread.is_finished()) {
         return Ok(());
     }
     if let Some(s) = state.take() {
         close(s);
     }
-    let s = unsafe { start(pid) }?;
-    FOLLOWED.store(pid, Ordering::Relaxed);
-    *state = Some(s);
+    *state = Some(unsafe { start() }?);
     Ok(())
 }
 
-static FOLLOWED: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
-
-unsafe fn start(pid: u32) -> anyhow::Result<Session> {
+unsafe fn start() -> anyhow::Result<Session> {
     let mut control = CONTROLTRACE_HANDLE::default();
     let mut props = properties();
     let mut err = StartTraceW(&mut control, session(), props.as_mut_ptr() as *mut _);
@@ -208,12 +202,8 @@ unsafe fn start(pid: u32) -> anyhow::Result<Session> {
     // Keywords as PresentMon enables them: the runtimes' "Events" (+ their
     // analytic channel bit), the kernel's "Base".
     let user = 0x8000_0000_0000_0002;
-    for (provider, keywords, ids, filter) in [
-        (&DXGI, user, &[DXGI_PRESENT][..], Some(pid)),
-        (&D3D9, user, &[D3D9_PRESENT][..], Some(pid)),
-        (&DXGKRNL, 0x1, &KERNEL_PRESENTS[..], None),
-    ] {
-        let e = enable(control, provider, keywords, ids, filter);
+    for (provider, keywords, ids) in [(&DXGI, user, &[DXGI_PRESENT][..]), (&D3D9, user, &[D3D9_PRESENT][..]), (&DXGKRNL, 0x1, &KERNEL_PRESENTS[..])] {
+        let e = enable(control, provider, keywords, ids);
         if e != ERROR_SUCCESS {
             log::warn!("fps: enabling a provider failed: {e:?}");
         }
@@ -235,7 +225,7 @@ unsafe fn start(pid: u32) -> anyhow::Result<Session> {
         let _ = ProcessTrace(&[h], None, None);
         let _ = CloseTrace(h);
     })?;
-    log::info!("fps: following process {pid}");
+    log::info!("fps: session started");
     Ok(Session { control, thread })
 }
 
@@ -294,7 +284,6 @@ pub fn stop() {
     f.pid = 0;
     f.api.clear();
     f.kernel.iter_mut().for_each(VecDeque::clear);
-    FOLLOWED.store(0, Ordering::Relaxed);
 }
 
 /// The followed game's frame rate now (None before any frame).

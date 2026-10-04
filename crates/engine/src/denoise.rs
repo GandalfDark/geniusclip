@@ -23,7 +23,7 @@ use std::collections::VecDeque;
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
-use windows::Win32::System::Threading::{GetCurrentThread, SetThreadPriority, THREAD_PRIORITY_ABOVE_NORMAL};
+use windows::Win32::System::Threading::{GetCurrentThread, SetThreadPriority, THREAD_PRIORITY_NORMAL};
 
 /// Chunks queued for the denoise thread (WASAPI packets, usually 10 ms).
 /// When full, the capture thread writes the audio itself, unprocessed.
@@ -454,9 +454,11 @@ pub fn spawn(
 ) -> std::io::Result<Sender<Chunk>> {
     let (tx, rx): (Sender<Chunk>, Receiver<Chunk>) = crossbeam_channel::bounded(QUEUE);
     std::thread::Builder::new().name("gc-denoise".into()).spawn(move || {
-        // Like the encoder: above the game's threads, as late output is lost.
+        // Not above the game's threads: it runs 100 times a second, and a
+        // chunk it is late for goes out unprocessed (`MAX_WAIT`) rather than
+        // lost.
         unsafe {
-            let _ = SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_ABOVE_NORMAL);
+            let _ = SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_NORMAL);
         }
         let mut model: Option<Denoiser> = None;
         let mut failed = false;
