@@ -62,6 +62,7 @@ export interface Settings {
   accent: string;
   overlay: { enabled: boolean; corner: string; sound: boolean };
   perfOverlay: PerfOverlay;
+  lastCheck: OverheadCheck | null;
   autoUpdate: boolean;
   pauseOnBattery: boolean;
   gamesOnly: boolean;
@@ -227,3 +228,11 @@ export interface PerfOverlay {
 
 /** Whether Windows lets this user read games' frame rates. */
 export type PerfAccess = 'granted' | 'signInAgain' | 'needed';
+
+/** The game's frame rate with and without capture (the in-game menu's check). */
+export interface OverheadCheck {
+  with: number;
+  without: number;
+  game: string;
+  date: string;
+}

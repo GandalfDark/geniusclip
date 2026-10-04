@@ -113,6 +113,7 @@ let settings: Settings = {
   language: "auto",
   accent: "violet",
   overlay: { enabled: true, corner: "top-right", sound: true },
+  lastCheck: { with: 141.2, without: 144.1, game: "Brawlhalla", date: "2026-10-05" },
   perfOverlay: { enabled: true, style: "line", corner: "top-left", fps: true, gpu: true, cpu: true, clock: true },
   autoUpdate: true,
   pauseOnBattery: false,
@@ -400,6 +401,8 @@ export function installMock() {
           await new Promise((r) => setTimeout(r, 600));
           console.log("[mock] trim_media", args);
           return null;
+        case "start_overhead_check":
+          return;
         case "set_perf_overlay":
           settings.perfOverlay.enabled = args.on;
           return;

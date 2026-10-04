@@ -332,6 +332,15 @@
             <span><b>{app.t('home.ram')}</b> {stats.ramUsedGb.toFixed(1)}/{Math.round(stats.ramTotalGb)}</span>
           {/if}
         </div>
+        <!-- What capture costs the game: measured on demand (about 40 s). -->
+        <button class="check" title={app.t('menu.checkHint')} onclick={() => api.startOverheadCheck()}>
+          {#if s.lastCheck}
+            {@const cost = s.lastCheck.without - s.lastCheck.with}
+            {cost < 1 || cost / s.lastCheck.without < 0.01 ? app.t('menu.checkFree') : app.t('menu.checkCost', { n: Math.round(cost) })}
+          {:else}
+            {app.t('menu.check')}
+          {/if}
+        </button>
       </footer>
     </aside>
     {#if playing}
@@ -688,9 +697,10 @@
   footer {
     position: relative;
     display: flex;
+    flex-wrap: wrap;
     align-items: center;
     justify-content: space-between;
-    gap: 10px;
+    gap: 8px 10px;
     padding: 12px 20px 16px;
     border-top: 1px solid var(--line);
     font-size: 11.5px;
@@ -702,6 +712,21 @@
     white-space: nowrap;
     font-size: 11.5px;
     color: var(--text-2);
+  }
+  /* Under the stats when they don't leave room beside them. */
+  .check {
+    flex-shrink: 0;
+    margin-left: auto;
+    padding: 4px 9px;
+    border-radius: 7px;
+    border: 1px solid var(--line-2);
+    font-size: 11.5px;
+    color: var(--text-2);
+    white-space: nowrap;
+  }
+  .check:hover {
+    color: var(--text);
+    border-color: var(--text-3);
   }
   .stats b {
     font-weight: 600;

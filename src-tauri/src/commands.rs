@@ -200,6 +200,7 @@ fn apply_settings(app: &AppHandle, settings: Settings) -> CmdResult<Settings> {
         new.replay_enabled = cur.replay_enabled;
         // The same for the in-game stats (`set_perf_overlay`, its hotkey).
         new.perf_overlay.enabled = cur.perf_overlay.enabled;
+        new.last_check = cur.last_check.clone();
         // "First steps" reached meanwhile (a clip saved while the UI held
         // older settings) stay reached: the UI never clears them.
         new.onboarding.clip_saved |= cur.onboarding.clip_saved;
@@ -829,6 +830,14 @@ pub async fn autoclip_status() -> CmdResult<crate::autoclip::Status> {
 #[tauri::command]
 pub async fn set_perf_overlay(app: AppHandle, on: bool) -> CmdResult<()> {
     blocking(move || crate::perf::set_enabled(&app, on)).await
+}
+
+/// The in-game menu's overhead check: the menu closes and the game's frame
+/// rate is measured with and without capture.
+#[tauri::command]
+pub fn start_overhead_check(app: AppHandle) {
+    crate::menu::hide(&app, true);
+    crate::perf::start_check();
 }
 
 /// Whether the in-game stats can show frame rates (see `fps::access`).

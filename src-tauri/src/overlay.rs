@@ -46,6 +46,9 @@ pub struct Toast {
     pub message: String,
     /// disk-low: free MB and the drive.
     pub disk: Option<(u64, String)>,
+    /// Instead of the kind's own title and line (overhead check results).
+    pub title: Option<String>,
+    pub sub: Option<String>,
 }
 
 impl Toast {
@@ -161,8 +164,9 @@ pub fn toast(app: &AppHandle, toast: Toast) {
         crate::sound::play_saved();
     }
     let lang = s.lang();
-    let title = t(lang, &format!("ov.{}", toast.kind)).to_string();
+    let title = toast.title.clone().unwrap_or_else(|| t(lang, &format!("ov.{}", toast.kind)).to_string());
     let sub = match toast.kind.as_str() {
+        _ if toast.sub.is_some() => toast.sub.clone().unwrap_or_default(),
         "error" => friendly_error(lang, &toast.message).unwrap_or_else(|| toast.message.clone()),
         "replay-off-hint" => t(lang, "ov.replay-off-hint.sub").to_string(),
         "already-saved" => t(lang, "ov.already-saved.sub").to_string(),
@@ -171,6 +175,8 @@ pub fn toast(app: &AppHandle, toast: Toast) {
         "copied" => t(lang, "ov.copied.sub").to_string(),
         "menu-unavailable" => t(lang, "ov.menu-unavailable.sub").to_string(),
         "perf-on" => t(lang, "ov.perf-on.sub").to_string(),
+        "check-aborted" => t(lang, "ov.check-aborted.sub").to_string(),
+        "check-no-access" => t(lang, "ov.check-no-access.sub").to_string(),
         "disk-low" => {
             let (free, drive) = toast.disk.clone().unwrap_or_default();
             t(lang, "ov.disk-low.sub").replace("{free}", &crate::disk::fmt_size(lang, free)).replace("{drive}", &drive)
@@ -188,7 +194,7 @@ pub fn toast(app: &AppHandle, toast: Toast) {
     };
     let bar = match toast.kind.as_str() {
         "error" | "recording-start" => REC_RED,
-        "replay-off" | "replay-off-hint" | "already-saved" | "replay-wait" | "replay-paused" | "perf-off" => MUTED,
+        "replay-off" | "replay-off-hint" | "already-saved" | "replay-wait" | "replay-paused" | "perf-off" | "check-aborted" | "check-no-access" => MUTED,
         "disk-low" => WARNING,
         _ => accent(&s.accent),
     };

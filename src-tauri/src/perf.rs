@@ -30,6 +30,13 @@ use windows::Win32::UI::HiDpi::{GetDpiForMonitor, MDT_EFFECTIVE_DPI};
 use windows::Win32::UI::WindowsAndMessaging::*;
 
 const WM_PERF_SYNC: u32 = WM_APP + 3;
+const WM_PERF_CHECK: u32 = WM_APP + 4;
+/// Overhead check: four phases this long, capture on, off, on, off.
+const CHECK_PHASE: Duration = Duration::from_secs(10);
+/// Into a phase before its frame rate counts (capture stopping or starting).
+const CHECK_SETTLE: Duration = Duration::from_secs(4);
+/// From the button to the first phase: the menu closes, the game takes focus.
+const CHECK_LEAD: Duration = Duration::from_millis(1500);
 /// Redrawn twice a second (frame rate); hardware is read once a second.
 const TICK_MS: u32 = 500;
 const STATS_EVERY: Duration = Duration::from_millis(950);
@@ -82,6 +89,16 @@ pub fn set_enabled(app: &AppHandle, on: bool) {
     sync();
 }
 
+/// The in-game menu's overhead check: measures the game in front with
+/// capture on and off (the replay starts over), then says what capture costs.
+pub fn start_check() {
+    if let Some(&id) = THREAD.get() {
+        unsafe {
+            let _ = PostThreadMessageW(id, WM_PERF_CHECK, WPARAM(0), LPARAM(0));
+        }
+    }
+}
+
 /// The hotkey: shows or hides the overlay.
 pub fn toggle(app: &AppHandle) {
     let on = !app.state::<AppState>().settings.read().perf_overlay.enabled;
@@ -104,6 +121,8 @@ struct View {
     rate: Option<Option<Rate>>,
     /// Shown instead of the frame rate without access: what to do.
     no_access: &'static str,
+    /// Shown alone instead of everything else (the overhead check).
+    note: Option<String>,
     frames: Vec<f32>,
     stats: Option<Stats>,
     dot: u32,
@@ -125,7 +144,24 @@ struct Loop {
     access: Option<(Access, Instant)>,
     /// The process the frame rate session failed for, and when.
     fps_failed: Option<(u32, Instant)>,
+    check: Option<Check>,
     topmost_at: Instant,
+}
+
+/// An overhead check under way.
+struct Check {
+    start: Instant,
+    pid: Option<u32>,
+    game: String,
+    monitor: RECT,
+    /// The phase capture was last set for (None: not yet).
+    phase: Option<usize>,
+    /// Frame rates sampled in each phase, once it settled.
+    samples: [Vec<f32>; 4],
+}
+
+fn mean(v: &[f32]) -> Option<f32> {
+    (!v.is_empty()).then(|| v.iter().sum::<f32>() / v.len() as f32)
 }
 
 unsafe extern "system" fn wndproc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
@@ -170,6 +206,7 @@ unsafe fn run(app: AppHandle, ready: std::sync::mpsc::Sender<u32>) {
         stats: None,
         access: None,
         fps_failed: None,
+        check: None,
         topmost_at: now,
     };
     l.sync();
@@ -182,6 +219,7 @@ unsafe fn run(app: AppHandle, ready: std::sync::mpsc::Sender<u32>) {
                 l.sync();
             }
             WM_TIMER => l.tick(),
+            WM_PERF_CHECK => l.begin_check(),
             _ => {
                 let _ = TranslateMessage(&msg);
                 DispatchMessageW(&msg);
@@ -196,7 +234,7 @@ impl Loop {
     }
 
     unsafe fn sync(&mut self) {
-        if self.enabled() {
+        if self.enabled() || self.check.is_some() {
             if !self.timer {
                 SetTimer(Some(self.hwnd), 1, TICK_MS, None);
                 self.timer = true;
@@ -228,6 +266,9 @@ impl Loop {
     }
 
     unsafe fn tick(&mut self) {
+        if self.check.is_some() {
+            return self.check_tick();
+        }
         if !self.enabled() {
             return self.sync();
         }
@@ -256,6 +297,152 @@ impl Loop {
             self.topmost_at = Instant::now();
             self.shown = true;
         }
+    }
+
+    unsafe fn begin_check(&mut self) {
+        if self.check.is_some() {
+            return;
+        }
+        let status = self.app.state::<AppState>().engine.status();
+        if fps::access() != Access::Granted {
+            crate::overlay::toast(&self.app, crate::overlay::Toast::simple("check-no-access"));
+            return;
+        }
+        if !status.replay_enabled || !status.running {
+            crate::overlay::toast(&self.app, crate::overlay::Toast::simple("replay-off-hint"));
+            return;
+        }
+        log::info!("overhead check: started");
+        self.check = Some(Check {
+            start: Instant::now() + CHECK_LEAD,
+            pid: None,
+            game: String::new(),
+            monitor: RECT::default(),
+            phase: None,
+            samples: Default::default(),
+        });
+        if !self.timer {
+            SetTimer(Some(self.hwnd), 1, TICK_MS, None);
+            self.timer = true;
+        }
+    }
+
+    unsafe fn check_tick(&mut self) {
+        let now = Instant::now();
+        let lang = self.app.state::<AppState>().settings.read().lang();
+        let Some(c) = self.check.as_mut() else { return };
+        if now < c.start {
+            return;
+        }
+        // The same game in front all along, filling its monitor.
+        let fg = GetForegroundWindow();
+        match (game::fullscreen_game(fg), c.pid) {
+            (Some(g), None) => {
+                c.pid = Some(g.pid);
+                c.game = g.app.name.clone();
+                c.monitor = g.monitor;
+                if let Err(e) = fps::follow(g.pid) {
+                    log::warn!("overhead check: {e:#}");
+                    return self.end_check(Some("check-aborted"));
+                }
+            }
+            (Some(g), Some(pid)) if g.pid == pid => {}
+            (None, None) if now - c.start < Duration::from_secs(5) => return,
+            _ => return self.end_check(Some("check-aborted")),
+        }
+        let elapsed = now - c.start;
+        let phase = (elapsed.as_secs_f32() / CHECK_PHASE.as_secs_f32()) as usize;
+        if phase >= 4 {
+            return self.finish_check();
+        }
+        if c.phase != Some(phase) {
+            c.phase = Some(phase);
+            crate::power::set_check_pause(phase % 2 == 1);
+        }
+        let rate = fps::rate();
+        if elapsed.saturating_sub(CHECK_PHASE * phase as u32) >= CHECK_SETTLE {
+            if let Some(r) = rate.filter(|r| r.fps > 0.0) {
+                c.samples[phase].push(r.fps);
+            }
+        }
+        let left = (CHECK_PHASE * 4).saturating_sub(elapsed).as_secs() + 1;
+        let mut note = format!("{} · {left} s", t(lang, "perf.checking"));
+        if let Some(r) = rate.filter(|r| r.fps > 0.0) {
+            note.push_str(&format!(" · {:.0} FPS", r.fps));
+        }
+        let (corner, monitor) = (self.app.state::<AppState>().settings.read().perf_overlay.corner.clone(), c.monitor);
+        let view = View {
+            style: "line".into(),
+            corner,
+            show_fps: false,
+            show_gpu: false,
+            show_cpu: false,
+            show_clock: false,
+            rate: None,
+            frames: Vec::new(),
+            stats: None,
+            dot: 0,
+            time: String::new(),
+            ms: "",
+            gb: "",
+            ram: "",
+            no_access: "",
+            note: Some(note),
+        };
+        if self.draw(&view, monitor).is_ok() && !self.shown {
+            let _ = SetWindowPos(self.hwnd, Some(HWND_TOPMOST), 0, 0, 0, 0, SWP_NOACTIVATE | SWP_NOMOVE | SWP_NOSIZE | SWP_SHOWWINDOW);
+            self.shown = true;
+        }
+    }
+
+    /// Ends the check early: capture runs again.
+    unsafe fn end_check(&mut self, toast: Option<&str>) {
+        crate::power::set_check_pause(false);
+        self.check = None;
+        log::info!("overhead check: stopped");
+        if let Some(kind) = toast {
+            crate::overlay::toast(&self.app, crate::overlay::Toast::simple(kind));
+        }
+        self.hide();
+        self.sync();
+    }
+
+    unsafe fn finish_check(&mut self) {
+        crate::power::set_check_pause(false);
+        let Some(c) = self.check.take() else { return };
+        let with: Vec<f32> = c.samples[0].iter().chain(&c.samples[2]).copied().collect();
+        let without: Vec<f32> = c.samples[1].iter().chain(&c.samples[3]).copied().collect();
+        self.hide();
+        let (Some(w), Some(wo)) = (mean(&with), mean(&without)) else {
+            log::info!("overhead check: no frame rate");
+            crate::overlay::toast(&self.app, crate::overlay::Toast::simple("check-aborted"));
+            return self.sync();
+        };
+        log::info!("overhead check: {w:.1} fps recording, {wo:.1} without ({})", c.game);
+        let lang = {
+            let st = self.app.state::<AppState>();
+            let mut s = st.settings.write();
+            s.last_check = Some(crate::settings::OverheadCheck { with: w, without: wo, game: c.game.clone(), date: chrono::Local::now().format("%Y-%m-%d").to_string() });
+            let _ = s.save(&self.app);
+            s.lang()
+        };
+        crate::emit_settings(&self.app);
+        let cost = wo - w;
+        let pct = cost / wo.max(1.0) * 100.0;
+        // Below a frame or a percent is noise between two runs.
+        let title = if cost < 1.0 || pct < 1.0 {
+            t(lang, "ov.check-free").to_string()
+        } else {
+            t(lang, "ov.check-done").replace("{n}", &format!("{cost:.0}")).replace("{pct}", &format!("{pct:.0}"))
+        };
+        let toast = crate::overlay::Toast {
+            kind: "check-done".into(),
+            title: Some(title),
+            sub: Some(format!("{w:.0} → {wo:.0} FPS · {}", c.game)),
+            ..Default::default()
+        };
+        crate::overlay::toast(&self.app, toast);
+        self.sync();
     }
 
     fn view(&mut self, pid: u32) -> View {
@@ -330,6 +517,7 @@ impl Loop {
             gb: t(lang, "perf.gb"),
             ram: t(lang, "perf.ram"),
             no_access,
+            note: None,
         }
     }
 
@@ -510,6 +698,12 @@ impl Renderer {
         let pad_y = if v.style == "panel" { 6.0 * k } else { 2.0 * k };
         let mut items: Vec<Item> = Vec::new();
         match v.style.as_str() {
+            _ if v.note.is_some() => {
+                let mut line = Line::new();
+                line.push_colored(v.note.as_deref().unwrap_or(""), FPS_COLOR);
+                let (lay, w, h) = self.layout(&line, &small)?;
+                items.push(Item::Text(lay, w, h));
+            }
             "fps" => {
                 // The number alone, a size up.
                 let mut line = Line::new();
@@ -749,6 +943,7 @@ mod tests {
                     gb: "ГБ",
                     ram: "ОЗУ",
                     no_access: "FPS: перезайдите в Windows",
+                    note: None,
                 };
                 let mut r = Renderer::new().unwrap();
                 r.frame(hwnd, &v, mon).unwrap();

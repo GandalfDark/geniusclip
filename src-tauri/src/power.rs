@@ -27,6 +27,8 @@ static DISPLAY_OFF: AtomicBool = AtomicBool::new(false);
 static LOCKED: AtomicBool = AtomicBool::new(false);
 static ON_BATTERY: AtomicBool = AtomicBool::new(false);
 static WAITING_FOR_GAME: AtomicBool = AtomicBool::new(false);
+/// The overhead check stops capture to measure the game without it.
+static CHECK: AtomicBool = AtomicBool::new(false);
 static APP: std::sync::OnceLock<AppHandle> = std::sync::OnceLock::new();
 
 const WTS_SESSION_LOCK: usize = 0x7;
@@ -58,7 +60,14 @@ fn paused_by_system(app: &AppHandle) -> bool {
 }
 
 fn should_pause(app: &AppHandle) -> bool {
-    paused_by_system(app) || WAITING_FOR_GAME.load(Ordering::Relaxed)
+    paused_by_system(app) || WAITING_FOR_GAME.load(Ordering::Relaxed) || CHECK.load(Ordering::Relaxed)
+}
+
+/// The overhead check (`perf`) stops or resumes capture.
+pub fn set_check_pause(on: bool) {
+    if CHECK.swap(on, Ordering::Relaxed) != on {
+        apply();
+    }
 }
 
 /// Whether the display, the lock or the battery pause capture ("Only in

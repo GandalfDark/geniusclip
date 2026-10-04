@@ -45,6 +45,17 @@ pub struct OverlaySettings {
     pub sound: bool,
 }
 
+/// A game's frame rate with and without capture (see `perf::start_check`).
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Default)]
+#[serde(rename_all = "camelCase", default)]
+pub struct OverheadCheck {
+    pub with: f32,
+    pub without: f32,
+    pub game: String,
+    /// YYYY-MM-DD
+    pub date: String,
+}
+
 /// The in-game stats overlay (see `perf`).
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
 #[serde(rename_all = "camelCase", default)]
@@ -134,6 +145,8 @@ pub struct Settings {
     pub accent: String,
     pub overlay: OverlaySettings,
     pub perf_overlay: PerfOverlay,
+    /// The last overhead check (the in-game menu shows it).
+    pub last_check: Option<OverheadCheck>,
     pub auto_update: bool,
     /// Laptops: no replay while running on battery.
     pub pause_on_battery: bool,
@@ -160,6 +173,7 @@ impl Default for Settings {
             accent: "violet".into(),
             overlay: OverlaySettings::default(),
             perf_overlay: PerfOverlay::default(),
+            last_check: None,
             auto_update: true,
             pause_on_battery: false,
             games_only: false,

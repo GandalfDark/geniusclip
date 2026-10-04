@@ -384,6 +384,7 @@ pub fn run() {
             commands::autoclip_status,
             commands::perf_access,
             commands::set_perf_overlay,
+            commands::start_overhead_check,
             commands::grant_perf_access,
             commands::open_path,
             commands::reveal_path,
