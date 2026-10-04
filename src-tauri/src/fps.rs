@@ -24,7 +24,19 @@ use windows::Win32::System::Threading::{GetExitCodeProcess, WaitForSingleObject}
 use windows::Win32::UI::Shell::{ShellExecuteExW, SEE_MASK_NOCLOSEPROCESS, SHELLEXECUTEINFOW};
 use windows::Win32::UI::WindowsAndMessaging::SW_HIDE;
 
-const SESSION: PCWSTR = w!("GeniusClip frame rate");
+/// Sessions are named per process: another GeniusClip (another Windows
+/// user, a second copy) starting its own must not stop this one.
+const SESSION_PREFIX: &str = "GeniusClip frame rate ";
+
+/// This process's session name, NUL-terminated.
+fn session_name() -> &'static [u16] {
+    static NAME: std::sync::OnceLock<Vec<u16>> = std::sync::OnceLock::new();
+    NAME.get_or_init(|| format!("{SESSION_PREFIX}{}\0", std::process::id()).encode_utf16().collect())
+}
+
+fn session() -> PCWSTR {
+    PCWSTR(session_name().as_ptr())
+}
 const DXGI: GUID = GUID::from_u128(0xca11c036_0102_4a2d_a6ad_f03cfed5d3c9);
 const D3D9: GUID = GUID::from_u128(0x783aca0a_790e_4d7f_8451_aa850511c6b9);
 const DXGKRNL: GUID = GUID::from_u128(0x802ec45a_1e99_4b83_9920_87c98277ba9d);
@@ -72,6 +84,7 @@ fn qpc_freq() -> i64 {
     let _ = unsafe { QueryPerformanceFrequency(&mut f) };
     f.max(1)
 }
+
 
 unsafe extern "system" fn on_event(rec: *mut EVENT_RECORD) {
     let h = &(*rec).EventHeader;
@@ -139,7 +152,7 @@ unsafe fn enable(control: CONTROLTRACE_HANDLE, provider: &GUID, keywords: u64, i
 /// Stops a session by name (ours, left over by a crash).
 unsafe fn stop_named() {
     let mut props = properties();
-    let _ = ControlTraceW(CONTROLTRACE_HANDLE::default(), SESSION, props.as_mut_ptr() as *mut _, EVENT_TRACE_CONTROL_STOP);
+    let _ = ControlTraceW(CONTROLTRACE_HANDLE::default(), session(), props.as_mut_ptr() as *mut _, EVENT_TRACE_CONTROL_STOP);
 }
 
 /// Follows the frames of `pid`, starting the session if needed. Err when
@@ -173,11 +186,11 @@ static FOLLOWED: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::ne
 unsafe fn start(pid: u32) -> anyhow::Result<Session> {
     let mut control = CONTROLTRACE_HANDLE::default();
     let mut props = properties();
-    let mut err = StartTraceW(&mut control, SESSION, props.as_mut_ptr() as *mut _);
+    let mut err = StartTraceW(&mut control, session(), props.as_mut_ptr() as *mut _);
     if err == ERROR_ALREADY_EXISTS {
         stop_named();
         props = properties();
-        err = StartTraceW(&mut control, SESSION, props.as_mut_ptr() as *mut _);
+        err = StartTraceW(&mut control, session(), props.as_mut_ptr() as *mut _);
     }
     DENIED.store(err == ERROR_ACCESS_DENIED, Ordering::Relaxed);
     if err != ERROR_SUCCESS {
@@ -197,7 +210,7 @@ unsafe fn start(pid: u32) -> anyhow::Result<Session> {
         }
     }
     let thread = std::thread::Builder::new().name("gc-fps".into()).spawn(|| unsafe {
-        let mut name: Vec<u16> = "GeniusClip frame rate\0".encode_utf16().collect();
+        let mut name = session_name().to_vec();
         let mut logfile = EVENT_TRACE_LOGFILEW { LoggerName: PWSTR(name.as_mut_ptr()), ..Default::default() };
         logfile.Anonymous1.ProcessTraceMode = PROCESS_TRACE_MODE_REAL_TIME | PROCESS_TRACE_MODE_EVENT_RECORD;
         logfile.Anonymous2.EventRecordCallback = Some(on_event);
@@ -220,6 +233,43 @@ fn close(s: Session) {
         let _ = ControlTraceW(s.control, PCWSTR::null(), props.as_mut_ptr() as *mut _, EVENT_TRACE_CONTROL_STOP);
     }
     let _ = s.thread.join();
+}
+
+/// Stops the sessions of GeniusClip processes that are gone (they keep
+/// running after a crash, and Windows allows only 64 at once).
+pub fn stop_stale() {
+    use windows::Win32::System::Threading::{OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION};
+    let size = std::mem::size_of::<EVENT_TRACE_PROPERTIES>() + 2048;
+    let mut bufs: Vec<Vec<u64>> = (0..64).map(|_| vec![0u64; size.div_ceil(8)]).collect();
+    let mut ptrs: Vec<*mut EVENT_TRACE_PROPERTIES> = bufs
+        .iter_mut()
+        .map(|b| {
+            let p = b.as_mut_ptr() as *mut EVENT_TRACE_PROPERTIES;
+            unsafe {
+                (*p).Wnode.BufferSize = size as u32;
+                (*p).LoggerNameOffset = std::mem::size_of::<EVENT_TRACE_PROPERTIES>() as u32;
+                (*p).LogFileNameOffset = std::mem::size_of::<EVENT_TRACE_PROPERTIES>() as u32 + 1024;
+            }
+            p
+        })
+        .collect();
+    let mut count = 0u32;
+    if unsafe { QueryAllTracesW(&mut ptrs, &mut count) } != ERROR_SUCCESS {
+        return;
+    }
+    for &p in &ptrs[..count as usize] {
+        let name = unsafe { PCWSTR((p as *const u8).add((*p).LoggerNameOffset as usize) as *const u16).to_string() }.unwrap_or_default();
+        // 0.1.10 named its session without the process id.
+        let pid = if name == SESSION_PREFIX.trim_end() { Some(0) } else { name.strip_prefix(SESSION_PREFIX).and_then(|s| s.parse::<u32>().ok()) };
+        let Some(pid) = pid else { continue };
+        let alive = pid != 0 && (pid == std::process::id() || unsafe { OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid) }.map(|h| unsafe { CloseHandle(h) }).is_ok());
+        if !alive {
+            let mut props = properties();
+            let wide: Vec<u16> = name.encode_utf16().chain(std::iter::once(0)).collect();
+            let _ = unsafe { ControlTraceW(CONTROLTRACE_HANDLE::default(), PCWSTR(wide.as_ptr()), props.as_mut_ptr() as *mut _, EVENT_TRACE_CONTROL_STOP) };
+            log::info!("fps: stopped a session left by process {pid}");
+        }
+    }
 }
 
 /// Stops following (no game in front, overlay off).
@@ -414,6 +464,75 @@ mod tests {
         assert!((rate_of(&times, 3000, freq).unwrap().fps - r.fps).abs() < 0.01);
         // ...but nothing for a few seconds is shown as 0.
         assert_eq!(rate_of(&times, 5000, freq).unwrap().fps, 0.0);
+    }
+
+    /// Presents from this process with DXGI (a hidden window) and checks
+    /// the rate the session reports against the presents made. Needs the
+    /// Performance Log Users group in this sign-in:
+    ///   cargo test -p geniusclip --lib fps_from_own_presents -- --ignored --nocapture
+    #[test]
+    #[ignore]
+    fn fps_from_own_presents() {
+        use windows::Win32::Foundation::{HMODULE, HWND, LPARAM, LRESULT, WPARAM};
+        use windows::Win32::Graphics::Direct3D::D3D_DRIVER_TYPE_HARDWARE;
+        use windows::Win32::Graphics::Direct3D11::{D3D11CreateDeviceAndSwapChain, D3D11_CREATE_DEVICE_FLAG, D3D11_SDK_VERSION};
+        use windows::Win32::Graphics::Dxgi::Common::{DXGI_FORMAT_B8G8R8A8_UNORM, DXGI_MODE_DESC, DXGI_SAMPLE_DESC};
+        use windows::Win32::Graphics::Dxgi::{IDXGISwapChain, DXGI_PRESENT, DXGI_SWAP_CHAIN_DESC, DXGI_SWAP_EFFECT_FLIP_DISCARD, DXGI_USAGE_RENDER_TARGET_OUTPUT};
+        use windows::Win32::System::LibraryLoader::GetModuleHandleW;
+        use windows::Win32::System::Threading::GetCurrentProcessId;
+        use windows::Win32::UI::WindowsAndMessaging::{CreateWindowExW, DefWindowProcW, RegisterClassW, WINDOW_EX_STYLE, WNDCLASSW, WS_OVERLAPPEDWINDOW};
+        unsafe extern "system" fn proc_(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT {
+            DefWindowProcW(h, m, w, l)
+        }
+        unsafe {
+            let hinst = GetModuleHandleW(None).unwrap();
+            let class = w!("GeniusClipFpsTest");
+            RegisterClassW(&WNDCLASSW { lpfnWndProc: Some(proc_), hInstance: hinst.into(), lpszClassName: class, ..Default::default() });
+            let hwnd = CreateWindowExW(WINDOW_EX_STYLE(0), class, w!("fps test"), WS_OVERLAPPEDWINDOW, 0, 0, 320, 240, None, None, Some(hinst.into()), None).unwrap();
+            let desc = DXGI_SWAP_CHAIN_DESC {
+                BufferDesc: DXGI_MODE_DESC { Width: 320, Height: 240, Format: DXGI_FORMAT_B8G8R8A8_UNORM, ..Default::default() },
+                SampleDesc: DXGI_SAMPLE_DESC { Count: 1, Quality: 0 },
+                BufferUsage: DXGI_USAGE_RENDER_TARGET_OUTPUT,
+                BufferCount: 2,
+                OutputWindow: hwnd,
+                Windowed: true.into(),
+                SwapEffect: DXGI_SWAP_EFFECT_FLIP_DISCARD,
+                Flags: 0,
+            };
+            let mut swap: Option<IDXGISwapChain> = None;
+            D3D11CreateDeviceAndSwapChain(None, D3D_DRIVER_TYPE_HARDWARE, HMODULE::default(), D3D11_CREATE_DEVICE_FLAG(0), None, D3D11_SDK_VERSION, Some(&desc), Some(&mut swap), None, None, None).unwrap();
+            let swap = swap.unwrap();
+            struct Stderr;
+            impl log::Log for Stderr {
+                fn enabled(&self, _: &log::Metadata) -> bool {
+                    true
+                }
+                fn log(&self, r: &log::Record) {
+                    eprintln!("[{}] {}", r.level(), r.args());
+                }
+                fn flush(&self) {}
+            }
+            let _ = log::set_logger(&Stderr);
+            log::set_max_level(log::LevelFilter::Info);
+            follow(GetCurrentProcessId()).expect("ETW session (is this sign-in in Performance Log Users?)");
+            std::thread::sleep(Duration::from_millis(500));
+            let start = std::time::Instant::now();
+            let mut made = Vec::new();
+            while start.elapsed() < Duration::from_secs(4) {
+                let _ = swap.Present(0, DXGI_PRESENT(0));
+                made.push(start.elapsed().as_secs_f64());
+                std::thread::sleep(Duration::from_millis(8));
+            }
+            let last = *made.last().unwrap();
+            let in_last_second = made.iter().filter(|&&t| last - t <= 1.0).count() - 1;
+            // Events arrive in batches up to a second late.
+            std::thread::sleep(Duration::from_millis(1500));
+            let r = rate().expect("no presents seen");
+            stop();
+            println!("presented {} frames, {in_last_second} in the last second; fps.rs: {:.1} fps, {:.2} ms, 1% low {:.1}", made.len(), r.fps, r.frame_ms, r.low_1);
+            let expected = in_last_second as f32;
+            assert!((r.fps - expected).abs() <= expected * 0.1 + 2.0, "fps {:.1} vs {expected}", r.fps);
+        }
     }
 
     #[test]

@@ -412,6 +412,8 @@ pub fn run() {
             // Closing the last window keeps the app alive in the tray.
             RunEvent::ExitRequested { api, code: None, .. } => api.prevent_exit(),
             RunEvent::Exit => {
+                // A real-time session would outlive the app.
+                fps::stop();
                 if let Some(st) = app.try_state::<AppState>() {
                     st.engine.shutdown();
                 }

@@ -150,6 +150,7 @@ unsafe fn run(app: AppHandle, ready: std::sync::mpsc::Sender<u32>) {
     .unwrap_or_default();
     let _ = SetWindowDisplayAffinity(hwnd, WDA_EXCLUDEFROMCAPTURE);
     let _ = ready.send(GetCurrentThreadId());
+    fps::stop_stale();
 
     let now = Instant::now();
     let mut l = Loop {
