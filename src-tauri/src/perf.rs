@@ -69,17 +69,23 @@ pub fn sync() {
     }
 }
 
-/// The hotkey: shows or hides the overlay.
-pub fn toggle(app: &AppHandle) {
-    let on = {
+/// Shows or hides the overlay (Settings' switch, the hotkey). Owned by the
+/// backend like replay: a settings snapshot from the UI can't undo it.
+pub fn set_enabled(app: &AppHandle, on: bool) {
+    {
         let st = app.state::<AppState>();
         let mut s = st.settings.write();
-        s.perf_overlay.enabled = !s.perf_overlay.enabled;
+        s.perf_overlay.enabled = on;
         let _ = s.save(app);
-        s.perf_overlay.enabled
-    };
+    }
     crate::emit_settings(app);
     sync();
+}
+
+/// The hotkey: shows or hides the overlay.
+pub fn toggle(app: &AppHandle) {
+    let on = !app.state::<AppState>().settings.read().perf_overlay.enabled;
+    set_enabled(app, on);
     // Away from a game nothing would show: say what happened.
     if game::foreground_fullscreen_game().is_none() {
         crate::overlay::toast(app, crate::overlay::Toast::simple(if on { "perf-on" } else { "perf-off" }));

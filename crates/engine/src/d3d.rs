@@ -137,15 +137,29 @@ fn enumerate() -> Result<Vec<OutputHandle>> {
     Ok(out)
 }
 
-/// A fingerprint of the monitors and the adapters driving them. It changes
-/// when a monitor comes or goes, or the GPU is back after a driver reset
+/// A fingerprint of the adapters and the monitors on them. It changes when
+/// a monitor comes or goes, or the GPU is back after a driver reset
 /// (meanwhile Windows drives the screens with its Basic Render Driver).
+/// DXGI alone: no display configuration query, which can hitch a game.
 pub(crate) fn display_setup() -> u64 {
     use std::hash::{Hash, Hasher};
     let mut h = std::collections::hash_map::DefaultHasher::new();
-    for o in enumerate().unwrap_or_default() {
-        let i = &o.info;
-        (&i.id, i.x, i.y, i.width, i.height, &i.adapter, i.vendor_id).hash(&mut h);
+    unsafe {
+        let Ok(factory) = CreateDXGIFactory1::<IDXGIFactory1>() else { return 0 };
+        let mut ai = 0;
+        while let Ok(adapter) = factory.EnumAdapters1(ai) {
+            ai += 1;
+            let Ok(ad) = adapter.GetDesc1() else { continue };
+            (ad.VendorId, ad.DeviceId, ad.AdapterLuid.LowPart, ad.AdapterLuid.HighPart).hash(&mut h);
+            let mut oi = 0;
+            while let Ok(output) = adapter.EnumOutputs(oi) {
+                oi += 1;
+                if let Ok(od) = output.GetDesc() {
+                    let r = od.DesktopCoordinates;
+                    (od.DeviceName, od.AttachedToDesktop.as_bool(), r.left, r.top, r.right, r.bottom).hash(&mut h);
+                }
+            }
+        }
     }
     h.finish()
 }
@@ -221,4 +235,17 @@ pub(crate) fn create_texture(
     let mut tex = None;
     unsafe { device.CreateTexture2D(&desc, None, Some(&mut tex)).context("CreateTexture2D")? };
     tex.ok_or_else(|| anyhow!("CreateTexture2D returned null"))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The same setup reads the same (no capture involved).
+    #[test]
+    fn display_setup_is_stable() {
+        let a = display_setup();
+        assert_ne!(a, 0);
+        assert_eq!(a, display_setup());
+    }
 }

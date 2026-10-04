@@ -383,6 +383,7 @@ pub fn run() {
             commands::log_playback_error,
             commands::autoclip_status,
             commands::perf_access,
+            commands::set_perf_overlay,
             commands::grant_perf_access,
             commands::open_path,
             commands::reveal_path,

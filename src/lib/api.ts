@@ -24,6 +24,7 @@ export const api = {
   clipAudio: (path: string) => invoke<ClipAudio>('clip_audio', { path }),
   autoclipStatus: () => invoke<AutoStatus>('autoclip_status'),
   perfAccess: () => invoke<PerfAccess>('perf_access'),
+  setPerfOverlay: (on: boolean) => invoke<void>('set_perf_overlay', { on }),
   grantPerfAccess: () => invoke<boolean>('grant_perf_access'),
   openPath: (path: string) => invoke<void>('open_path', { path }),
   /** Logs a built-in player failure with the file's format (for problem reports). */

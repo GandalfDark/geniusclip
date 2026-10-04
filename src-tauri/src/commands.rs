@@ -198,6 +198,8 @@ fn apply_settings(app: &AppHandle, settings: Settings) -> CmdResult<Settings> {
         // Replay is switched by the hotkey, the tray and the in-game menu;
         // the UI changes it only through `set_replay_enabled`, never here.
         new.replay_enabled = cur.replay_enabled;
+        // The same for the in-game stats (`set_perf_overlay`, its hotkey).
+        new.perf_overlay.enabled = cur.perf_overlay.enabled;
         // "First steps" reached meanwhile (a clip saved while the UI held
         // older settings) stay reached: the UI never clears them.
         new.onboarding.clip_saved |= cur.onboarding.clip_saved;
@@ -700,7 +702,16 @@ pub fn menu_ready() {
 /// Async: GPU performance counters can take a moment.
 #[tauri::command]
 pub async fn system_stats() -> crate::stats::Stats {
-    blocking(|| crate::stats::snapshot(crate::stats::User::Menu)).await.unwrap_or_default()
+    blocking(|| {
+        let s = crate::stats::snapshot(crate::stats::User::Menu);
+        // Asked just before the menu hid: let go again, as the hide did.
+        if !crate::menu::is_open() {
+            crate::stats::release(crate::stats::User::Menu);
+        }
+        s
+    })
+    .await
+    .unwrap_or_default()
 }
 
 static PENDING_OPEN: parking_lot::Mutex<Option<PathBuf>> = parking_lot::Mutex::new(None);
@@ -812,6 +823,12 @@ mod tests {
 #[tauri::command]
 pub async fn autoclip_status() -> CmdResult<crate::autoclip::Status> {
     blocking(crate::autoclip::status).await
+}
+
+/// Shows or hides the in-game stats (they are not changed by `update_settings`).
+#[tauri::command]
+pub async fn set_perf_overlay(app: AppHandle, on: bool) -> CmdResult<()> {
+    blocking(move || crate::perf::set_enabled(&app, on)).await
 }
 
 /// Whether the in-game stats can show frame rates (see `fps::access`).

@@ -69,6 +69,8 @@ pub async fn install(app: &AppHandle) -> anyhow::Result<()> {
     mark_show_after_update(app);
     save_whats_new(app, &WhatsNew { version: update.version.clone(), notes: update.body.clone().unwrap_or_default() });
     app.state::<AppState>().engine.shutdown();
+    // The installer ends this process without RunEvent::Exit.
+    crate::fps::stop();
     if let Err(e) = update.install(bytes) {
         // Capture is already shut down and can't be started again in this
         // process: restart the current version rather than keep running

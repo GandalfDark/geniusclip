@@ -533,7 +533,7 @@
       <h2>{app.t('set.perf')}</h2>
       <div class="panel body">
         <Row label={app.t('perf.show')} hint={app.t('perf.showHint')}>
-          <Switch checked={s.perfOverlay.enabled} onchange={(v) => app.change((x) => (x.perfOverlay.enabled = v), 0)} />
+          <Switch checked={s.perfOverlay.enabled} onchange={(v) => api.setPerfOverlay(v)} />
         </Row>
         {#if s.perfOverlay.enabled}
           <Row label={app.t('perf.style')}>

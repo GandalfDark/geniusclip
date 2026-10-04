@@ -32,8 +32,16 @@ pub(crate) struct Discord(Mutex<State>);
 struct State {
     pid: u32,
     scanned: Option<Instant>,
-    /// Process loopback failed for this pid; tried again once it changes.
-    failed: u32,
+    /// Process loopback failed for this pid (times in a row, last time).
+    /// Tried again after a pause growing with each failure (a transient
+    /// error: an activation timing out under load, a device switching),
+    /// and at once when Discord's process changes.
+    failed: Option<(u32, u32, Instant)>,
+}
+
+/// The pause before trying a failing process again: 30 s, 1, 2, 4, 5 min.
+fn retry_after(failures: u32) -> Duration {
+    Duration::from_secs((30u64 << failures.saturating_sub(1).min(4)).min(300))
 }
 
 impl Discord {
@@ -46,10 +54,9 @@ impl Discord {
             s.scanned = Some(Instant::now());
             s.pid = find_root().unwrap_or(0);
         }
-        if s.pid == s.failed {
-            0
-        } else {
-            s.pid
+        match s.failed {
+            Some((pid, n, at)) if pid == s.pid && at.elapsed() < retry_after(n) => 0,
+            _ => s.pid,
         }
     }
 
@@ -58,7 +65,13 @@ impl Discord {
     /// Logged once per run: on such a system it fails every time.
     pub(crate) fn failed(&self, pid: u32, e: &anyhow::Error) {
         static WARNED: AtomicBool = AtomicBool::new(false);
-        self.0.lock().failed = pid;
+        let mut s = self.0.lock();
+        let n = match s.failed {
+            Some((p, n, _)) if p == pid => n + 1,
+            _ => 1,
+        };
+        s.failed = Some((pid, n, Instant::now()));
+        drop(s);
         if !WARNED.swap(true, Ordering::Relaxed) {
             log::warn!("Discord voices stay in the game audio, process loopback failed: {e:#}");
         }
@@ -148,6 +161,14 @@ pub(crate) unsafe fn process_loopback(pid: u32, include: bool, stop: &AtomicBool
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn failures_are_retried_later() {
+        assert_eq!(retry_after(1), Duration::from_secs(30));
+        assert_eq!(retry_after(2), Duration::from_secs(60));
+        assert_eq!(retry_after(4), Duration::from_secs(240));
+        assert_eq!(retry_after(9), Duration::from_secs(300));
+    }
 
     #[test]
     fn root_of_process_tree() {

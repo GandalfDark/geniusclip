@@ -50,6 +50,8 @@ const D3D9_PRESENT: u16 = 1;
 const KERNEL_PRESENTS: [u16; 3] = [184, 171, 215];
 /// Frame times kept for the 1% low.
 const HISTORY: Duration = Duration::from_secs(10);
+/// At most this many per source whatever the clock says (10 s at 1000 fps).
+const MAX_FRAMES: usize = 10_000;
 
 /// What the overlay shows.
 #[derive(Clone, Copy, Debug, Default)]
@@ -94,13 +96,20 @@ unsafe extern "system" fn on_event(rec: *mut EVENT_RECORD) {
         return;
     }
     let t = h.TimeStamp;
-    if (h.ProviderId == DXGI && id == DXGI_PRESENT) || (h.ProviderId == D3D9 && id == D3D9_PRESENT) {
-        f.api.push_back(t);
+    let q = if (h.ProviderId == DXGI && id == DXGI_PRESENT) || (h.ProviderId == D3D9 && id == D3D9_PRESENT) {
+        &mut f.api
     } else if h.ProviderId == DXGKRNL {
-        if let Some(k) = KERNEL_PRESENTS.iter().position(|&e| e == id) {
-            f.kernel[k].push_back(t);
+        match KERNEL_PRESENTS.iter().position(|&e| e == id) {
+            Some(k) => &mut f.kernel[k],
+            None => return,
         }
+    } else {
+        return;
+    };
+    if q.len() >= MAX_FRAMES {
+        q.pop_front();
     }
+    q.push_back(t);
 }
 
 /// The properties block: EVENT_TRACE_PROPERTIES followed by room for the
@@ -212,7 +221,10 @@ unsafe fn start(pid: u32) -> anyhow::Result<Session> {
     let thread = std::thread::Builder::new().name("gc-fps".into()).spawn(|| unsafe {
         let mut name = session_name().to_vec();
         let mut logfile = EVENT_TRACE_LOGFILEW { LoggerName: PWSTR(name.as_mut_ptr()), ..Default::default() };
-        logfile.Anonymous1.ProcessTraceMode = PROCESS_TRACE_MODE_REAL_TIME | PROCESS_TRACE_MODE_EVENT_RECORD;
+        // RAW_TIMESTAMP: event times in QPC ticks (ClientContext = 1), as
+        // `rate` compares them with; otherwise Windows converts them to
+        // FILETIME.
+        logfile.Anonymous1.ProcessTraceMode = PROCESS_TRACE_MODE_REAL_TIME | PROCESS_TRACE_MODE_EVENT_RECORD | PROCESS_TRACE_MODE_RAW_TIMESTAMP;
         logfile.Anonymous2.EventRecordCallback = Some(on_event);
         let h = OpenTraceW(&mut logfile);
         if h.Value == u64::MAX {
@@ -528,7 +540,11 @@ mod tests {
             // Events arrive in batches up to a second late.
             std::thread::sleep(Duration::from_millis(1500));
             let r = rate().expect("no presents seen");
+            // In the same clock as QPC: nothing for a while reads as 0.
+            std::thread::sleep(Duration::from_millis(2000));
+            let paused = rate().expect("frames kept");
             stop();
+            assert_eq!(paused.fps, 0.0, "event times are not in QPC ticks");
             println!("presented {} frames, {in_last_second} in the last second; fps.rs: {:.1} fps, {:.2} ms, 1% low {:.1}", made.len(), r.fps, r.frame_ms, r.low_1);
             let expected = in_last_second as f32;
             assert!((r.fps - expected).abs() <= expected * 0.1 + 2.0, "fps {:.1} vs {expected}", r.fps);

@@ -400,6 +400,9 @@ export function installMock() {
           await new Promise((r) => setTimeout(r, 600));
           console.log("[mock] trim_media", args);
           return null;
+        case "set_perf_overlay":
+          settings.perfOverlay.enabled = args.on;
+          return;
         case "perf_access":
           return new URLSearchParams(location.search).get("perfAccess") ?? "needed";
         case "grant_perf_access":

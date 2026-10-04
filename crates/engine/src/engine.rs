@@ -307,13 +307,29 @@ impl Engine {
                 // (monitors on after boot, the GPU back after a driver reset)
                 // the next try comes at once instead of after the back-off.
                 let mut failed_setup: Option<u64> = None;
+                // A start failed: the setup to compare against is read next
+                // round (outside the lock).
+                let mut setup_wanted = false;
+                let mut setup_checked = Instant::now();
                 // A crash's reason stays on screen until capture has run fine
                 // again for `ERROR_SHOWN`.
                 let mut clear_error_at: Option<Instant> = None;
                 while alive.load(Ordering::Relaxed) {
                     std::thread::sleep(Duration::from_millis(500));
-                    // Looked up outside the lock: only while starts fail.
-                    let setup_changed = failed_setup.is_some_and(|f| last_start.elapsed() > Duration::from_secs(1) && display_setup() != f);
+                    // Looked up outside the lock, only while starts fail, and
+                    // every few seconds: it runs while a game may be playing.
+                    if setup_wanted {
+                        failed_setup = Some(display_setup());
+                        setup_wanted = false;
+                        setup_checked = Instant::now();
+                    }
+                    let setup_changed = match failed_setup {
+                        Some(f) if setup_checked.elapsed() >= SETUP_CHECK => {
+                            setup_checked = Instant::now();
+                            display_setup() != f
+                        }
+                        _ => false,
+                    };
                     let mut st = state.lock();
                     if st.shutdown {
                         break;
@@ -349,6 +365,7 @@ impl Engine {
                     if st.pipeline.is_some() || !want {
                         failures = 0;
                         failed_setup = None;
+                        setup_wanted = false;
                     }
                     let retry = want
                         && st.pipeline.is_none()
@@ -395,6 +412,7 @@ impl Engine {
                                 }
                                 failures = 0;
                                 failed_setup = None;
+                                setup_wanted = false;
                                 // A crash's reason stays visible a while; an earlier start error is stale now.
                                 if died {
                                     clear_error_at = Some(Instant::now() + ERROR_SHOWN);
@@ -412,7 +430,7 @@ impl Engine {
                                 if setup_changed {
                                     log::info!("display setup changed, capture still failed to start: {e:#}");
                                 }
-                                failed_setup = Some(display_setup());
+                                setup_wanted = true;
                                 st.last_error = Some(format!("{e:#}"));
                                 clear_error_at = None;
                             }
@@ -816,6 +834,9 @@ fn retry_delay(failures: u32) -> Duration {
         _ => 60,
     })
 }
+
+/// How often the display setup is compared while capture fails to start.
+const SETUP_CHECK: Duration = Duration::from_secs(2);
 
 /// How long a crash's reason stays shown once capture works again.
 const ERROR_SHOWN: Duration = Duration::from_secs(60);
