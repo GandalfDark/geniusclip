@@ -126,6 +126,8 @@ pub fn rotate_bgra(src: &[u8], w: u32, h: u32, pitch: usize, rot: Rotation) -> (
 }
 
 pub struct Duplicator {
+    /// The display's refresh rate (Hz), once duplication started.
+    pub refresh: Option<f64>,
     device: ID3D11Device,
     output: IDXGIOutput1,
     /// GDI name and adapter of the output, to tell whether it still exists.
@@ -189,6 +191,7 @@ impl Duplicator {
             wait_logged: false,
             shape_buf: Vec::new(),
             meta_buf: Vec::new(),
+            refresh: None,
         };
         if let Err(e) = me.start() {
             log::warn!("desktop duplication not available yet: {e:#}");
@@ -212,8 +215,10 @@ impl Duplicator {
         let (mw, mh) = (desc.ModeDesc.Width, desc.ModeDesc.Height);
         self.rotation = Rotation::from_dxgi(desc.Rotation);
         (self.width, self.height) = self.rotation.apply(mw, mh);
+        let r = desc.ModeDesc.RefreshRate;
+        self.refresh = (r.Denominator > 0 && r.Numerator > 0).then(|| r.Numerator as f64 / r.Denominator as f64);
         self.dup = Some(dup);
-        log::info!("desktop duplication started: desktop {mw}x{mh}, rotation {:?}", self.rotation);
+        log::info!("desktop duplication started: desktop {mw}x{mh}, rotation {:?}, {:.2} Hz", self.rotation, self.refresh.unwrap_or(0.0));
         Ok(())
     }
 

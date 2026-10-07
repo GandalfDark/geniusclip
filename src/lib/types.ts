@@ -12,6 +12,8 @@ export interface EngineConfig {
   captureCursor: boolean;
   /** Encode every frame even when the screen doesn't change (for video editors). */
   constantFps: boolean;
+  /** Capture at a whole fraction of the monitor's refresh rate (see `matchedFps`). */
+  matchRefresh: boolean;
   systemAudio: boolean;
   systemDevice: string | null;
   systemVolume: number;
@@ -109,6 +111,8 @@ export interface MonitorInfo {
   hdr: boolean;
   adapter: string;
   vendorId: number;
+  /** Refresh rate (Hz), 0 when unknown. */
+  refreshHz: number;
 }
 
 export interface AudioDevice {
@@ -179,6 +183,7 @@ export interface MediaEntry {
 export interface Estimate {
   width: number;
   height: number;
+  fps: number;
   bitrateKbps: number;
   bufferMb: number;
 }

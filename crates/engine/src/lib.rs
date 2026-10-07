@@ -26,7 +26,7 @@ mod voice;
 
 pub use audio::{audio_bitrate, list_devices as list_audio_devices, AudioDevice};
 pub use card::HoldCard;
-pub use config::{Codec, EngineConfig, Quality, Resolution};
+pub use config::{matched_fps, Codec, EngineConfig, Quality, Resolution};
 pub use d3d::{list_monitors, MonitorInfo};
 pub use engine::{Engine, EngineEvent, EngineStatus, MonitorEvent, SaveOutcome};
 pub use venc::{output_size, supported_codecs, target_bitrate};

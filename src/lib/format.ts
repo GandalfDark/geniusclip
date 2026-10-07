@@ -121,3 +121,19 @@ export function releaseNotes(notes: string): NotesBlock[] {
   }
   return out;
 }
+
+/** The capture rate near `fps` that is a whole fraction of a display
+ *  refreshing at `hz` and a whole number itself: the engine's `matched_fps`
+ *  (crates/engine/src/config.rs), which this must match. */
+export function matchedFps(fps: number, hz: number): number {
+  if (!(hz >= 23)) return fps;
+  let best: number | null = null;
+  for (let n = 1; n <= 10; n++) {
+    const rate = hz / n;
+    const whole = Math.round(rate);
+    if (Math.abs(rate - whole) > 0.1 || whole < 10 || whole > 240) continue;
+    const d = Math.abs(whole - fps);
+    if (best === null || d < Math.abs(best - fps) || (d === Math.abs(best - fps) && whole > best)) best = whole;
+  }
+  return best ?? fps;
+}

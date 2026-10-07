@@ -16,7 +16,7 @@
   import { app } from '$lib/app.svelte';
   import { ACCENTS } from '$lib/accents';
   import { LANGS, LOCALES } from '$lib/i18n';
-  import { bytes } from '$lib/format';
+  import { bytes, matchedFps } from '$lib/format';
   import type { Estimate, Hotkeys, AutoStatus, AutoGameStatus, PerfAccess } from '$lib/types';
   import type { TKey } from '$lib/i18n';
 
@@ -114,7 +114,7 @@
 
   $effect(() => {
     const e = s.engine;
-    void [e.monitor, e.resolution, e.codec, e.quality, e.fps, e.bitrateKbps, e.mic, e.systemAudio, e.separateTracks, e.diskBuffer, s.replaySeconds];
+    void [e.monitor, e.resolution, e.codec, e.quality, e.fps, e.matchRefresh, e.bitrateKbps, e.mic, e.systemAudio, e.separateTracks, e.diskBuffer, s.replaySeconds];
     // The snapshot reads every setting; only the fields above should re-run this.
     const snap = untrack(() => $state.snapshot(s));
     // A slider sends every step: ask once it rests, and only the newest answer counts.
@@ -215,6 +215,14 @@
   }
 
   const current = $derived(snap.monitors.find((m) => m.id === s.engine.monitor) ?? snap.monitors.find((m) => m.primary));
+  // What "Match the monitor's refresh rate" does on the recorded monitor.
+  const refreshHint = $derived.by(() => {
+    if (s.engine.matchRefresh === false) return app.t('set.matchRefreshOff');
+    const hz = current?.refreshHz ?? 0;
+    if (!hz) return '';
+    const rate = matchedFps(s.engine.fps, hz);
+    return rate === s.engine.fps ? app.t('set.matchRefreshSame', { fps: s.engine.fps, hz }) : app.t('set.matchRefreshOn', { fps: s.engine.fps, rate, hz });
+  });
   const resOptions = $derived(
     (
       [
@@ -311,6 +319,9 @@
         <Row label={app.t('set.fps')}>
           <Segmented mono value={s.engine.fps} onchange={(v) => app.change((x) => (x.engine.fps = v))} options={[30, 60, 120, 144].map((f) => ({ value: f, label: String(f) }))} />
         </Row>
+        <Row label={app.t('set.matchRefresh')} hint={refreshHint}>
+          <Switch checked={s.engine.matchRefresh !== false} onchange={(v) => app.change((x) => (x.engine.matchRefresh = v))} />
+        </Row>
         <Row
           label={app.t('set.codec')}
           hint={app.status?.codecFallback ? app.t('set.codecFallback', { codec: codecName(app.status.codecFallback) }) : app.t('set.codecHint')}
@@ -343,7 +354,7 @@
         </Row>
         {#if estimate}
           <div class="estimate mono">
-            {estimate.width}×{estimate.height} · {s.engine.fps} {app.t('home.fps')} · {app.t(s.engine.diskBuffer ? 'set.estimateDisk' : 'set.estimate', {
+            {estimate.width}×{estimate.height} · {estimate.fps ?? s.engine.fps} {app.t('home.fps')} · {app.t(s.engine.diskBuffer ? 'set.estimateDisk' : 'set.estimate', {
               mbps: (estimate.bitrateKbps / 1000).toFixed(0),
               mem: memLabel(estimate.bufferMb),
             })}

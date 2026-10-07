@@ -146,6 +146,8 @@ pub async fn get_status(app: AppHandle) -> CmdResult<EngineStatus> {
 pub struct Estimate {
     width: u32,
     height: u32,
+    /// The capture rate (matched to the monitor's refresh, see `matched_fps`).
+    fps: u32,
     bitrate_kbps: u32,
     /// Also the size of a clip of the whole replay buffer.
     pub buffer_mb: u32,
@@ -163,10 +165,12 @@ pub(crate) fn estimate_for(settings: &Settings) -> Estimate {
     let m = crate::monitors::pick(&mons, settings.engine.monitor.as_deref());
     let (sw, sh) = m.map(|m| (m.width, m.height)).unwrap_or((1920, 1080));
     let (w, h) = geniusclip_engine::output_size(&settings.engine, sw, sh);
-    let bps = geniusclip_engine::target_bitrate(&settings.engine, w, h, settings.engine.fps);
+    let hz = m.map_or(0, |m| m.refresh_hz);
+    let fps = if settings.engine.match_refresh && hz > 0 { geniusclip_engine::matched_fps(settings.engine.fps, hz as f64) } else { settings.engine.fps };
+    let bps = geniusclip_engine::target_bitrate(&settings.engine, w, h, fps);
     let audio_bps = geniusclip_engine::audio_bitrate(&settings.engine);
     let bytes = (bps + audio_bps) as f64 / 8.0 * settings.replay_seconds as f64;
-    Estimate { width: w, height: h, bitrate_kbps: (bps / 1000) as u32, buffer_mb: (bytes / 1_048_576.0).round() as u32 }
+    Estimate { width: w, height: h, fps, bitrate_kbps: (bps / 1000) as u32, buffer_mb: (bytes / 1_048_576.0).round() as u32 }
 }
 
 #[tauri::command]

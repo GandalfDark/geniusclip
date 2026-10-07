@@ -835,6 +835,24 @@ fn retry_delay(failures: u32) -> Duration {
     })
 }
 
+/// The offset (µs, under one refresh) that puts ticks starting at `t0`
+/// midway between the display's refreshes, from DWM's composition timing.
+/// 0 when it isn't known, or is another display's (DWM reports the primary
+/// one's) than the captured one's refreshing at `hz`.
+fn vblank_phase(t0: i64, hz: Option<f64>) -> i64 {
+    use windows::Win32::Graphics::Dwm::{DwmGetCompositionTimingInfo, DWM_TIMING_INFO};
+    let mut ti = DWM_TIMING_INFO { cbSize: std::mem::size_of::<DWM_TIMING_INFO>() as u32, ..Default::default() };
+    if unsafe { DwmGetCompositionTimingInfo(windows::Win32::Foundation::HWND::default(), &mut ti) }.is_err() {
+        return 0;
+    }
+    let refresh = clock::qpc_to_us(ti.qpcRefreshPeriod as i64) as f64;
+    if refresh <= 0.0 || hz.is_none_or(|hz| (1e6 / refresh - hz).abs() > 1.0) {
+        return 0;
+    }
+    let midway = clock::qpc_to_us(ti.qpcVBlank as i64) as f64 + refresh / 2.0;
+    (midway - t0 as f64).rem_euclid(refresh).round() as i64
+}
+
 /// Keyframe interval while nothing on screen moves (see `key_still`).
 const KEY_STILL_SECONDS: i64 = 4;
 
@@ -1049,7 +1067,6 @@ fn video_thread(
     unsafe {
         let _ = SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_HIGHEST);
     }
-    let fps = cfg.fps.clamp(10, 240);
     let bind = D3D11_BIND_FLAG(D3D11_BIND_SHADER_RESOURCE.0 | D3D11_BIND_RENDER_TARGET.0);
     let mut desktop: Option<ID3D11Texture2D> = None;
     let mut cursor = CursorState::default();
@@ -1077,6 +1094,19 @@ fn video_thread(
             log::info!("desktop image {sw}x{sh} upright differs from the monitor's {}x{}", out.info.width, out.info.height);
         }
         let (ow, oh) = output_size(&cfg, sw, sh);
+        // A whole fraction of the display's refresh rate, near the one asked for.
+        let mut cfg = cfg.clone();
+        if cfg.match_refresh {
+            if let Some(hz) = dup.refresh {
+                let fps = crate::config::matched_fps(cfg.fps, hz);
+                if fps != cfg.fps {
+                    log::info!("capture at {fps} fps instead of {} on a {hz:.2} Hz display", cfg.fps);
+                }
+                cfg.fps = fps;
+            }
+        }
+        let fps = cfg.fps.clamp(10, 240);
+        cfg.fps = fps;
         let enc = VideoEncoder::new(&device, out.info.vendor_id, &cfg, ow, oh)?;
         let conv = Converter::new(&device, &ctx, dup.width, dup.height, dup.rotation, ow, oh, fps)?;
         let cursor_r = if cfg.capture_cursor {
@@ -1084,9 +1114,9 @@ fn video_thread(
         } else {
             None
         };
-        Ok((device, ctx, dup, enc, conv, cursor_r))
+        Ok((device, ctx, dup, enc, conv, cursor_r, cfg))
     })();
-    let (device, ctx, mut dup, enc, mut conv, mut cursor_r) = match setup {
+    let (device, ctx, mut dup, enc, mut conv, mut cursor_r, cfg) = match setup {
         Ok(v) => v,
         Err(e) => {
             let msg = format!("{e:#}");
@@ -1094,6 +1124,7 @@ fn video_thread(
             bail!(msg);
         }
     };
+    let fps = cfg.fps;
     let desc = StreamDesc { kind: StreamKind::Video, params: enc.params.clone(), time_base: enc.time_base, title: "Video".into() };
     let _ = init_tx.send(Ok(VideoInfo { desc, encoder: enc.name.clone(), width: enc.width, height: enc.height, fallback: enc.fallback }));
     if !go_rx.recv_timeout(Duration::from_secs(10)).unwrap_or(false) {
@@ -1188,8 +1219,16 @@ fn video_thread(
 
     let timer = Timer::new();
     let period = 1_000_000.0 / fps as f64;
-    let tick_time = |k: i64| t0 + (k as f64 * period) as i64;
-    let mut tick: i64 = ((clock::now_us() - t0) as f64 / period).ceil() as i64;
+    // Ticks midway between the display's refreshes: the frame of the last
+    // refresh is in and the next one isn't, so timer jitter never takes a
+    // frame a refresh early or late. A frame is stamped up to a refresh
+    // before it was taken (a few ms), against the audio.
+    let phase = if cfg.match_refresh { vblank_phase(t0, dup.refresh) } else { 0 };
+    if phase != 0 {
+        log::info!("capture ticks between the display's refreshes ({fps} fps, {phase} µs offset)");
+    }
+    let tick_time = |k: i64| t0 + phase + (k as f64 * period) as i64;
+    let mut tick: i64 = ((clock::now_us() - t0 - phase) as f64 / period).ceil() as i64;
     let mut stat_t = Instant::now();
     // Ticks handled with an image (encoded or unchanged), for the status
     // fps: a static screen is not a low frame rate. Refused frames do not count.
@@ -1402,7 +1441,7 @@ fn video_thread(
         }
 
         tick += 1;
-        let now_tick = ((clock::now_us() - t0) as f64 / period) as i64;
+        let now_tick = ((clock::now_us() - t0 - phase) as f64 / period) as i64;
         if now_tick > tick + 1 {
             shared.dropped.fetch_add((now_tick - tick) as u64, Ordering::Relaxed);
             tick = now_tick;

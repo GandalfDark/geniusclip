@@ -31,6 +31,20 @@ pub struct MonitorInfo {
     pub hdr: bool,
     pub adapter: String,
     pub vendor_id: u32,
+    /// Refresh rate (Hz), 0 when unknown.
+    pub refresh_hz: u32,
+}
+
+/// The display's current refresh rate (Hz), 0 when unknown.
+fn refresh_hz(device: &[u16]) -> u32 {
+    use windows::Win32::Graphics::Gdi::{EnumDisplaySettingsW, DEVMODEW, ENUM_CURRENT_SETTINGS};
+    let mut dm = DEVMODEW { dmSize: std::mem::size_of::<DEVMODEW>() as u16, ..Default::default() };
+    let ok = unsafe { EnumDisplaySettingsW(windows::core::PCWSTR(device.as_ptr()), ENUM_CURRENT_SETTINGS, &mut dm) }.as_bool();
+    if ok && dm.dmDisplayFrequency > 1 {
+        dm.dmDisplayFrequency
+    } else {
+        0
+    }
 }
 
 fn wide_to_string(w: &[u16]) -> String {
@@ -129,6 +143,7 @@ fn enumerate() -> Result<Vec<OutputHandle>> {
                         hdr,
                         adapter: adapter_name.clone(),
                         vendor_id: ad.VendorId,
+                        refresh_hz: refresh_hz(&od.DeviceName),
                     },
                 });
             }

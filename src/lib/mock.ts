@@ -9,6 +9,7 @@ import { mockIPC, mockWindows } from "@tauri-apps/api/mocks";
 import type { MediaEntry, Settings } from "./types";
 
 import { emit } from "@tauri-apps/api/event";
+import { matchedFps } from "./format";
 
 const palette = [
   ["#ff6b9d", "#6d28d9"],
@@ -80,6 +81,7 @@ let settings: Settings = {
     bitrateKbps: null,
     captureCursor: true,
     constantFps: false,
+    matchRefresh: true,
     systemAudio: true,
     systemDevice: null,
     systemVolume: 1,
@@ -204,7 +206,7 @@ export function installMock() {
                 primary: true,
                 hdr: false,
                 adapter: "NVIDIA GeForce RTX 4090",
-                vendorId: 4318,
+                vendorId: 4318, refreshHz: 144,
               },
               {
                 id: "\\\\.\\DISPLAY2",
@@ -216,7 +218,7 @@ export function installMock() {
                 primary: false,
                 hdr: false,
                 adapter: "NVIDIA GeForce RTX 4090",
-                vendorId: 4318,
+                vendorId: 4318, refreshHz: 60,
               },
             ],
             audioOutputs: [
@@ -256,13 +258,16 @@ export function installMock() {
             p2160: 2160,
           }[s.engine.resolution];
           const w = Math.round((h * 16) / 9);
+          // The mock's first monitor refreshes at 144 Hz.
+          const fps = s.engine.matchRefresh ? matchedFps(s.engine.fps, 144) : s.engine.fps;
           const mbps =
             ref *
-            Math.pow((w * h * s.engine.fps) / (1920 * 1080 * 60), 0.75) *
+            Math.pow((w * h * fps) / (1920 * 1080 * 60), 0.75) *
             { h264: 1, hevc: 0.7, av1: 0.65 }[s.engine.codec];
           return {
             width: w,
             height: h,
+            fps,
             bitrateKbps: Math.round(mbps * 1000),
             bufferMb: Math.round((mbps / 8) * s.replaySeconds),
           };

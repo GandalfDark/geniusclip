@@ -93,6 +93,35 @@ pub struct EngineConfig {
     /// frame rate), which saves most of the GPU encoder's work on a static
     /// desktop.
     pub constant_fps: bool,
+    /// Capture at a whole fraction of the monitor's refresh rate near `fps`
+    /// (see `matched_fps`): 60 on a 144 Hz screen takes refreshes 2, 3, 2,
+    /// 3... apart and judders, 72 takes every second one.
+    pub match_refresh: bool,
+}
+
+/// The capture rate near `fps` that is a whole fraction of a display
+/// refreshing at `hz` (and itself a whole number of frames a second, as
+/// video timestamps count whole ticks): 144 Hz gives 144, 72, 48, 36, 24...
+/// The nearest to `fps` wins, the higher one on a tie. `fps` itself when
+/// the refresh rate is unknown or nothing fits.
+pub fn matched_fps(fps: u32, hz: f64) -> u32 {
+    if !(hz >= 23.0) {
+        return fps;
+    }
+    let mut best: Option<u32> = None;
+    for n in 1..=10 {
+        let rate = hz / n as f64;
+        let whole = rate.round();
+        if (rate - whole).abs() > 0.1 || !(10.0..=240.0).contains(&whole) {
+            continue;
+        }
+        let r = whole as u32;
+        let closer = best.is_none_or(|b| r.abs_diff(fps) < b.abs_diff(fps) || (r.abs_diff(fps) == b.abs_diff(fps) && r > b));
+        if closer {
+            best = Some(r);
+        }
+    }
+    best.unwrap_or(fps)
 }
 
 impl EngineConfig {
@@ -136,6 +165,31 @@ impl Default for EngineConfig {
             noise_strength: 80,
             mic_muted: false,
             constant_fps: false,
+            match_refresh: true,
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn rates_that_divide_the_refresh() {
+        assert_eq!(matched_fps(60, 144.0), 72);
+        assert_eq!(matched_fps(60, 143.98), 72);
+        assert_eq!(matched_fps(30, 144.0), 36);
+        assert_eq!(matched_fps(144, 144.0), 144);
+        assert_eq!(matched_fps(120, 144.0), 144);
+        assert_eq!(matched_fps(60, 165.0), 55);
+        assert_eq!(matched_fps(30, 165.0), 33);
+        assert_eq!(matched_fps(60, 240.0), 60);
+        assert_eq!(matched_fps(144, 240.0), 120);
+        assert_eq!(matched_fps(60, 59.94), 60);
+        assert_eq!(matched_fps(60, 75.0), 75);
+        assert_eq!(matched_fps(60, 120.0), 60);
+        // Unknown refresh rate: as asked.
+        assert_eq!(matched_fps(60, 0.0), 60);
+        assert_eq!(matched_fps(60, f64::NAN), 60);
     }
 }
