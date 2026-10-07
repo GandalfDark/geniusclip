@@ -179,9 +179,9 @@ impl VideoEncoder {
         c.pix_fmt = ff::AVPixelFormat::AV_PIX_FMT_D3D11;
         c.sw_pix_fmt = ff::AVPixelFormat::AV_PIX_FMT_NV12;
         c.hw_frames_ctx = ff::av_buffer_ref(hw_frames.0);
-        // 1 s keyframes: precise clip starts and fast seeking. With variable
+        // 1 s keyframes (4 s on a still screen): fast seeking. With variable
         // frame rate a GOP counted in frames would stretch on a static
-        // screen, so the capture loop forces a keyframe every second of wall
+        // screen, so the capture loop forces keyframes by wall
         // time and the encoder's own interval is only a fallback beyond it.
         c.gop_size = if cfg.constant_fps { fps } else { fps * VFR_GOP_SECONDS };
         c.keyint_min = fps;

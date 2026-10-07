@@ -157,7 +157,8 @@ fn friendly_error(lang: &str, msg: &str) -> Option<String> {
 pub fn toast(app: &AppHandle, toast: Toast) {
     let st = app.state::<AppState>();
     let s = st.settings.read().clone();
-    if !s.overlay.enabled && toast.kind != "error" {
+    // Errors and the answers to the overhead check's button always show.
+    if !s.overlay.enabled && toast.kind != "error" && !toast.kind.starts_with("check-") {
         return;
     }
     if s.overlay.sound && matches!(toast.kind.as_str(), "clip" | "recording" | "screenshot" | "recording-start") {
@@ -176,6 +177,8 @@ pub fn toast(app: &AppHandle, toast: Toast) {
         "menu-unavailable" => t(lang, "ov.menu-unavailable.sub").to_string(),
         "perf-on" => t(lang, "ov.perf-on.sub").to_string(),
         "check-aborted" => t(lang, "ov.check-aborted.sub").to_string(),
+        "check-no-fps" => t(lang, "ov.check-no-fps.sub").to_string(),
+        "check-recording" => t(lang, "ov.check-recording.sub").to_string(),
         "check-no-access" => t(lang, "ov.check-no-access.sub").to_string(),
         "disk-low" => {
             let (free, drive) = toast.disk.clone().unwrap_or_default();
@@ -194,7 +197,7 @@ pub fn toast(app: &AppHandle, toast: Toast) {
     };
     let bar = match toast.kind.as_str() {
         "error" | "recording-start" => REC_RED,
-        "replay-off" | "replay-off-hint" | "already-saved" | "replay-wait" | "replay-paused" | "perf-off" | "check-aborted" | "check-no-access" => MUTED,
+        "replay-off" | "replay-off-hint" | "already-saved" | "replay-wait" | "replay-paused" | "perf-off" | "check-aborted" | "check-no-access" | "check-no-fps" | "check-recording" => MUTED,
         "disk-low" => WARNING,
         _ => accent(&s.accent),
     };

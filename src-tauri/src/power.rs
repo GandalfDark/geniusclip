@@ -63,6 +63,11 @@ fn should_pause(app: &AppHandle) -> bool {
     paused_by_system(app) || WAITING_FOR_GAME.load(Ordering::Relaxed) || CHECK.load(Ordering::Relaxed)
 }
 
+/// The overhead check holds capture (see `perf`).
+pub fn check_paused() -> bool {
+    CHECK.load(Ordering::Relaxed)
+}
+
 /// The overhead check (`perf`) stops or resumes capture.
 pub fn set_check_pause(on: bool) {
     if CHECK.swap(on, Ordering::Relaxed) != on {

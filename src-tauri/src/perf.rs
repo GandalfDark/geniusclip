@@ -308,8 +308,18 @@ impl Loop {
             crate::overlay::toast(&self.app, crate::overlay::Toast::simple("check-no-access"));
             return;
         }
-        if !status.replay_enabled || !status.running {
+        // A recording keeps capture running through a pause: both halves
+        // would measure the same.
+        if status.recording {
+            crate::overlay::toast(&self.app, crate::overlay::Toast::simple("check-recording"));
+            return;
+        }
+        if !status.replay_enabled {
             crate::overlay::toast(&self.app, crate::overlay::Toast::simple("replay-off-hint"));
+            return;
+        }
+        if !status.running {
+            crate::overlay::toast(&self.app, crate::overlay::Toast::simple("replay-paused"));
             return;
         }
         log::info!("overhead check: started");
@@ -330,6 +340,17 @@ impl Loop {
     unsafe fn check_tick(&mut self) {
         let now = Instant::now();
         let lang = self.app.state::<AppState>().settings.read().lang();
+        // Capture must be what changes between the halves: no recording
+        // started meanwhile, replay still on, no other pause.
+        let (recording, replay_on, running) = {
+            let st = self.app.state::<AppState>();
+            let status = st.engine.status();
+            let replay_on = st.settings.read().replay_enabled;
+            (status.recording, replay_on, status.running)
+        };
+        if recording || !replay_on || crate::power::system_paused() {
+            return self.end_check(Some("check-aborted"));
+        }
         let Some(c) = self.check.as_mut() else { return };
         if now < c.start {
             return;
@@ -343,7 +364,7 @@ impl Loop {
                 c.monitor = g.monitor;
                 if let Err(e) = fps::follow(g.pid) {
                     log::warn!("overhead check: {e:#}");
-                    return self.end_check(Some("check-aborted"));
+                    return self.end_check(Some("check-no-fps"));
                 }
             }
             (Some(g), Some(pid)) if g.pid == pid => {}
@@ -360,7 +381,9 @@ impl Loop {
             crate::power::set_check_pause(phase % 2 == 1);
         }
         let rate = fps::rate();
-        if elapsed.saturating_sub(CHECK_PHASE * phase as u32) >= CHECK_SETTLE {
+        // An "on" half counts only while capture really runs.
+        let counts = phase % 2 == 1 || running;
+        if counts && elapsed.saturating_sub(CHECK_PHASE * phase as u32) >= CHECK_SETTLE {
             if let Some(r) = rate.filter(|r| r.fps > 0.0) {
                 c.samples[phase].push(r.fps);
             }
@@ -389,8 +412,10 @@ impl Loop {
             no_access: "",
             note: Some(note),
         };
-        if self.draw(&view, monitor).is_ok() && !self.shown {
+        // Games take the top spot back: claimed again every second.
+        if self.draw(&view, monitor).is_ok() && (!self.shown || self.topmost_at.elapsed() >= Duration::from_secs(1)) {
             let _ = SetWindowPos(self.hwnd, Some(HWND_TOPMOST), 0, 0, 0, 0, SWP_NOACTIVATE | SWP_NOMOVE | SWP_NOSIZE | SWP_SHOWWINDOW);
+            self.topmost_at = Instant::now();
             self.shown = true;
         }
     }
@@ -415,7 +440,7 @@ impl Loop {
         self.hide();
         let (Some(w), Some(wo)) = (mean(&with), mean(&without)) else {
             log::info!("overhead check: no frame rate");
-            crate::overlay::toast(&self.app, crate::overlay::Toast::simple("check-aborted"));
+            crate::overlay::toast(&self.app, crate::overlay::Toast::simple("check-no-fps"));
             return self.sync();
         };
         log::info!("overhead check: {w:.1} fps recording, {wo:.1} without ({})", c.game);

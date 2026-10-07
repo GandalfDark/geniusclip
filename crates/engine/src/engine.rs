@@ -516,6 +516,9 @@ impl Engine {
             if let Some(b) = self.shared.buffer.lock().as_mut() {
                 b.clear();
             }
+            // Kept running for a recording: the emptied replay takes video
+            // from a keyframe on (up to 4 s away on a still screen).
+            self.shared.force_key.store(true, Ordering::Relaxed);
             Ok(())
         } else if st.replay_enabled && st.pipeline.is_none() {
             log::info!("capture resumed");
@@ -534,6 +537,8 @@ impl Engine {
         if let Some(b) = self.shared.buffer.lock().as_mut() {
             b.clear();
         }
+        // The emptied replay takes video from a keyframe on: one now.
+        self.shared.force_key.store(true, Ordering::Relaxed);
     }
 
     pub fn set_replay_enabled(&self, on: bool) -> Result<()> {
@@ -1145,7 +1150,7 @@ fn video_thread(
         let (shared, cut) = (shared.clone(), cut.clone());
         std::thread::Builder::new().name("gc-encode".into()).spawn(move || -> Result<()> {
             // Above normal, not highest: with a software fallback encoder the
-            // game's threads must not starve; the queue has 8 frames of slack.
+            // game's threads must not starve; the queue gives it some slack.
             unsafe {
                 let _ = SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_ABOVE_NORMAL);
             }

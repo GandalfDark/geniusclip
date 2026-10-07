@@ -36,7 +36,8 @@
   H.264, HEVC and AV1. An unchanged screen is encoded only a few times per second
   (variable frame rate), with a constant-frame-rate option for video editors.
 - **Audio** from the game and the microphone on separate tracks, with microphone noise
-  suppression ([DeepFilterNet 3](https://github.com/Rikorose/DeepFilterNet)).
+  suppression ([RNNoise](https://github.com/xiph/rnnoise) for light settings,
+  [DeepFilterNet 3](https://github.com/Rikorose/DeepFilterNet) for strong ones).
 - **Gallery** sorted by game, with favorites and a trim editor with per-track volume.
 - **Only in games** (optional): capture pauses while no game is on the recorded monitor,
   so the PC isn't loaded outside games.
@@ -132,5 +133,7 @@ later](LICENSE).
 Third-party components: [FFmpeg](https://ffmpeg.org) (LGPL 2.1+, a minimal
 build made from source by [`ffmpeg.yml`](.github/workflows/ffmpeg.yml), used as
 DLLs), [DeepFilterNet](https://github.com/Rikorose/DeepFilterNet) (MIT /
-Apache-2.0), [Tauri](https://tauri.app), [Svelte](https://svelte.dev),
+Apache-2.0), [RNNoise](https://github.com/xiph/rnnoise) through
+[nnnoiseless](https://github.com/jneem/nnnoiseless) (BSD-3-Clause, © Xiph.Org
+Foundation, Jean-Marc Valin and contributors), [Tauri](https://tauri.app), [Svelte](https://svelte.dev),
 [tract](https://github.com/sonos/tract) and the crates listed in `Cargo.lock`.

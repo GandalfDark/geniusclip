@@ -456,7 +456,18 @@ impl Denoiser {
     pub fn new(strength: u32) -> Result<Denoiser> {
         let atten = atten_db(strength);
         let want_deep = strength > LIGHT_MAX;
-        let model = if want_deep { Model::Deep(Deep::load(atten)?) } else { Model::Light(Light::new()) };
+        // Without DeepFilterNet the microphone still gets RNNoise, not nothing.
+        let (model, deep_failed) = if want_deep {
+            match Deep::load(atten) {
+                Ok(d) => (Model::Deep(d), false),
+                Err(e) => {
+                    log::error!("noise suppression: DeepFilterNet unavailable, using RNNoise: {e:#}");
+                    (Model::Light(Light::new()), true)
+                }
+            }
+        } else {
+            (Model::Light(Light::new()), false)
+        };
         let delay = model.delay();
         // The warm-up, the current hop and the most a model can lag behind
         // (DeepFilterNet: 3 hops); also covers the pre-roll.
@@ -466,7 +477,7 @@ impl Denoiser {
             model,
             want_deep,
             loading: None,
-            deep_failed: false,
+            deep_failed,
             delay: delay as i64,
             hop: HOP,
             atten,
@@ -845,109 +856,118 @@ pub fn spawn(
     write: impl Fn(i64, &[f32]) + Send + 'static,
 ) -> std::io::Result<Sender<Chunk>> {
     let (tx, rx): (Sender<Chunk>, Receiver<Chunk>) = crossbeam_channel::bounded(QUEUE);
+    let watch = control.clone();
     std::thread::Builder::new().name("gc-denoise".into()).spawn(move || {
-        // Not above the game's threads: it runs 100 times a second, and a
-        // chunk it is late for goes out unprocessed (`MAX_WAIT`) rather than
-        // lost.
-        unsafe {
-            let _ = SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_NORMAL);
-        }
-        let mut model: Option<Denoiser> = None;
-        let mut failed = false;
-        let (mut out, mut tail, mut zeros) = (Vec::new(), Vec::new(), Vec::new());
-        // Behind: chunks pass through until the queue has drained. Skipped:
-        // the model missed chunks and continues from the next one it gets.
-        let (mut behind, mut skipped) = (false, false);
-        // The last chunk written was silence for a muted microphone.
-        let mut silenced = false;
-        // What queued up while the model loaded is expected: no warning.
-        let mut load_backlog = false;
-        let mut warned: Option<Instant> = None;
-        // Suppression is off (chunks arrive only for the mic check then, see
-        // `capture_thread`): the model is let go after a while.
-        let mut off_since: Option<Instant> = None;
-        loop {
-            let (idx, samples, queued) = match rx.recv_timeout(Duration::from_secs(2)) {
-                Ok(chunk) => chunk,
-                Err(crossbeam_channel::RecvTimeoutError::Timeout) => {
-                    if control.get().0 {
-                        off_since = None;
-                    } else if model.is_some() && off_since.get_or_insert_with(Instant::now).elapsed() > MODEL_IDLE {
-                        log::info!("noise suppression model unloaded (off)");
-                        model = None;
-                        skipped = false;
-                        off_since = None;
-                    }
-                    continue;
-                }
-                Err(crossbeam_channel::RecvTimeoutError::Disconnected) => break,
-            };
-            let was_behind = behind;
-            behind = queued.elapsed() > MAX_WAIT || (behind && !rx.is_empty());
-            load_backlog &= behind;
-            let (on, strength) = control.get();
-            let mute = on && muted();
-            if on && model.is_none() && !failed {
-                match Denoiser::new(strength) {
-                    Ok(d) => {
-                        model = Some(d);
-                        load_backlog = true;
-                    }
-                    Err(e) => {
-                        log::error!("noise suppression unavailable: {e:#}");
-                        control.failed.store(true, Ordering::Relaxed);
-                        failed = true;
-                    }
-                }
+        // A panic ends the thread (the capture thread then writes the
+        // microphone unprocessed): say so in the log and the UI.
+        let res = std::panic::catch_unwind(std::panic::AssertUnwindSafe(move || {
+            // Not above the game's threads: it runs 100 times a second, and a
+            // chunk it is late for goes out unprocessed (`MAX_WAIT`) rather than
+            // lost.
+            unsafe {
+                let _ = SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_NORMAL);
             }
-            let quiet = load_backlog || warned.is_some_and(|t| t.elapsed() < Duration::from_secs(60));
-            if on && !mute && behind && !was_behind && model.is_some() && !quiet {
-                log::warn!("noise suppression fell behind, passing the microphone through until it catches up");
-                warned = Some(Instant::now());
-            }
-            let processed = match model.as_mut().filter(|_| on && !mute && !behind) {
-                Some(d) => {
-                    if std::mem::take(&mut skipped) {
-                        // Fade in from what was written meanwhile.
-                        d.resume_at(idx, if silenced { 0.0 } else { 1.0 });
+            let mut model: Option<Denoiser> = None;
+            let mut failed = false;
+            let (mut out, mut tail, mut zeros) = (Vec::new(), Vec::new(), Vec::new());
+            // Behind: chunks pass through until the queue has drained. Skipped:
+            // the model missed chunks and continues from the next one it gets.
+            let (mut behind, mut skipped) = (false, false);
+            // The last chunk written was silence for a muted microphone.
+            let mut silenced = false;
+            // What queued up while the model loaded is expected: no warning.
+            let mut load_backlog = false;
+            let mut warned: Option<Instant> = None;
+            // Suppression is off (chunks arrive only for the mic check then, see
+            // `capture_thread`): the model is let go after a while.
+            let mut off_since: Option<Instant> = None;
+            loop {
+                let (idx, samples, queued) = match rx.recv_timeout(Duration::from_secs(2)) {
+                    Ok(chunk) => chunk,
+                    Err(crossbeam_channel::RecvTimeoutError::Timeout) => {
+                        if control.get().0 {
+                            off_since = None;
+                        } else if model.is_some() && off_since.get_or_insert_with(Instant::now).elapsed() > MODEL_IDLE {
+                            log::info!("noise suppression model unloaded (off)");
+                            model = None;
+                            skipped = false;
+                            off_since = None;
+                        }
+                        continue;
                     }
-                    silenced = false;
-                    d.set_strength(strength);
-                    let at = d.process(idx, &samples, &mut out);
-                    if let Some(at) = at {
-                        write(at, &out);
-                    }
-                    &out[..]
-                }
-                None => {
-                    if let Some(d) = model.as_mut() {
-                        // First chunk past the model: what it still holds goes
-                        // out unprocessed instead of leaving a 30-40 ms hole.
-                        if !std::mem::replace(&mut skipped, true) {
-                            if let Some(at) = d.bypass(&mut tail) {
-                                write(at, &tail);
-                            }
+                    Err(crossbeam_channel::RecvTimeoutError::Disconnected) => break,
+                };
+                let was_behind = behind;
+                behind = queued.elapsed() > MAX_WAIT || (behind && !rx.is_empty());
+                load_backlog &= behind;
+                let (on, strength) = control.get();
+                let mute = on && muted();
+                if on && model.is_none() && !failed {
+                    match Denoiser::new(strength) {
+                        Ok(d) => {
+                            model = Some(d);
+                            load_backlog = true;
+                        }
+                        Err(e) => {
+                            log::error!("noise suppression unavailable: {e:#}");
+                            control.failed.store(true, Ordering::Relaxed);
+                            failed = true;
                         }
                     }
-                    silenced = mute;
-                    if mute {
-                        zeros.clear();
-                        zeros.resize(samples.len(), 0.0);
-                        write(idx, &zeros);
-                        &zeros[..]
-                    } else {
-                        write(idx, &samples);
-                        &samples[..]
-                    }
                 }
-            };
-            if let Some(l) = &levels {
-                Levels::raise(&l.before, &samples);
-                Levels::raise(&l.after, processed);
+                let quiet = load_backlog || warned.is_some_and(|t| t.elapsed() < Duration::from_secs(60));
+                if on && !mute && behind && !was_behind && model.is_some() && !quiet {
+                    log::warn!("noise suppression fell behind, passing the microphone through until it catches up");
+                    warned = Some(Instant::now());
+                }
+                let processed = match model.as_mut().filter(|_| on && !mute && !behind) {
+                    Some(d) => {
+                        if std::mem::take(&mut skipped) {
+                            // Fade in from what was written meanwhile.
+                            d.resume_at(idx, if silenced { 0.0 } else { 1.0 });
+                        }
+                        silenced = false;
+                        d.set_strength(strength);
+                        let at = d.process(idx, &samples, &mut out);
+                        if let Some(at) = at {
+                            write(at, &out);
+                        }
+                        &out[..]
+                    }
+                    None => {
+                        if let Some(d) = model.as_mut() {
+                            // First chunk past the model: what it still holds goes
+                            // out unprocessed instead of leaving a 30-40 ms hole.
+                            if !std::mem::replace(&mut skipped, true) {
+                                if let Some(at) = d.bypass(&mut tail) {
+                                    write(at, &tail);
+                                }
+                            }
+                        }
+                        silenced = mute;
+                        if mute {
+                            zeros.clear();
+                            zeros.resize(samples.len(), 0.0);
+                            write(idx, &zeros);
+                            &zeros[..]
+                        } else {
+                            write(idx, &samples);
+                            &samples[..]
+                        }
+                    }
+                };
+                if let Some(l) = &levels {
+                    Levels::raise(&l.before, &samples);
+                    Levels::raise(&l.after, processed);
+                }
             }
-        }
-        if let Some(d) = model.filter(|d| d.deep_hops + d.light_hops > 0) {
-            log::info!("noise suppression: {}", d.summary());
+            if let Some(d) = model.filter(|d| d.deep_hops + d.light_hops > 0) {
+                log::info!("noise suppression: {}", d.summary());
+            }
+        }));
+        if res.is_err() {
+            log::error!("noise suppression stopped: its thread panicked");
+            watch.failed.store(true, Ordering::Relaxed);
         }
     })?;
     Ok(tx)

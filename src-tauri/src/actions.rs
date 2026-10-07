@@ -115,7 +115,7 @@ fn save(app: &AppHandle, seconds: Option<u32>, quiet: bool) {
     }
     // Only the battery pause can meet a key press (the others are a dark or
     // locked screen); the replay is empty while paused.
-    if crate::power::system_paused() {
+    if crate::power::system_paused() || crate::power::check_paused() {
         say("replay-paused");
         return;
     }

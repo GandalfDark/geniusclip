@@ -838,10 +838,14 @@ pub async fn set_perf_overlay(app: AppHandle, on: bool) -> CmdResult<()> {
 
 /// The in-game menu's overhead check: the menu closes and the game's frame
 /// rate is measured with and without capture.
+/// Async: `menu::hide` isn't for the UI thread (see `menu_close`).
 #[tauri::command]
-pub fn start_overhead_check(app: AppHandle) {
-    crate::menu::hide(&app, true);
-    crate::perf::start_check();
+pub async fn start_overhead_check(app: AppHandle) -> CmdResult<()> {
+    blocking(move || {
+        crate::menu::hide(&app, true);
+        crate::perf::start_check();
+    })
+    .await
 }
 
 /// Whether the in-game stats can show frame rates (see `fps::access`).
