@@ -32,19 +32,35 @@ pub struct MonitorInfo {
     pub adapter: String,
     pub vendor_id: u32,
     /// Refresh rate (Hz), 0 when unknown.
-    pub refresh_hz: u32,
+    pub refresh_hz: f64,
 }
 
-/// The display's current refresh rate (Hz), 0 when unknown.
-fn refresh_hz(device: &[u16]) -> u32 {
+/// The display's current refresh rate (Hz), 0 when unknown. GDI gives
+/// whole hertz (59.94 reads 59): the exact rate is the output's mode nearest
+/// to it, the one desktop duplication reports and capture matches.
+fn refresh_hz(output: &IDXGIOutput, device: &[u16]) -> f64 {
+    use windows::Win32::Graphics::Dxgi::Common::{DXGI_FORMAT_B8G8R8A8_UNORM, DXGI_MODE_DESC, DXGI_RATIONAL};
     use windows::Win32::Graphics::Gdi::{EnumDisplaySettingsW, DEVMODEW, ENUM_CURRENT_SETTINGS};
     let mut dm = DEVMODEW { dmSize: std::mem::size_of::<DEVMODEW>() as u16, ..Default::default() };
     let ok = unsafe { EnumDisplaySettingsW(windows::core::PCWSTR(device.as_ptr()), ENUM_CURRENT_SETTINGS, &mut dm) }.as_bool();
-    if ok && dm.dmDisplayFrequency > 1 {
-        dm.dmDisplayFrequency
-    } else {
-        0
+    if !ok || dm.dmDisplayFrequency <= 1 {
+        return 0.0;
     }
+    let whole = dm.dmDisplayFrequency as f64;
+    let want = DXGI_MODE_DESC {
+        Width: dm.dmPelsWidth,
+        Height: dm.dmPelsHeight,
+        RefreshRate: DXGI_RATIONAL { Numerator: dm.dmDisplayFrequency, Denominator: 1 },
+        Format: DXGI_FORMAT_B8G8R8A8_UNORM,
+        ..Default::default()
+    };
+    let mut mode = DXGI_MODE_DESC::default();
+    let exact = unsafe { output.FindClosestMatchingMode(&want, &mut mode, None) }
+        .ok()
+        .map(|_| mode.RefreshRate)
+        .filter(|r| r.Numerator > 0 && r.Denominator > 0)
+        .map(|r| r.Numerator as f64 / r.Denominator as f64);
+    exact.filter(|e| (e - whole).abs() < 1.0).unwrap_or(whole)
 }
 
 fn wide_to_string(w: &[u16]) -> String {
@@ -129,6 +145,7 @@ fn enumerate() -> Result<Vec<OutputHandle>> {
                     .map(|d| d.ColorSpace == windows::Win32::Graphics::Dxgi::Common::DXGI_COLOR_SPACE_RGB_FULL_G2084_NONE_P2020)
                     .unwrap_or(false);
                 let name = names.get(&id).cloned().unwrap_or_else(|| id.trim_start_matches("\\\\.\\").to_string());
+                let refresh = refresh_hz(&output, &od.DeviceName);
                 out.push(OutputHandle {
                     adapter: adapter.clone(),
                     output,
@@ -143,7 +160,7 @@ fn enumerate() -> Result<Vec<OutputHandle>> {
                         hdr,
                         adapter: adapter_name.clone(),
                         vendor_id: ad.VendorId,
-                        refresh_hz: refresh_hz(&od.DeviceName),
+                        refresh_hz: refresh,
                     },
                 });
             }

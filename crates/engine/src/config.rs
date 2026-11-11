@@ -103,19 +103,23 @@ pub struct EngineConfig {
 /// refreshing at `hz` (and itself a whole number of frames a second, as
 /// video timestamps count whole ticks): 144 Hz gives 144, 72, 48, 36, 24...
 /// The nearest to `fps` wins, the higher one on a tie. `fps` itself when
-/// the refresh rate is unknown or nothing fits.
+/// the refresh rate is unknown or nothing fits within a quarter of it.
+/// 59.94 Hz counts as 60 (and 119.88 as 120): the tolerance is relative.
 pub fn matched_fps(fps: u32, hz: f64) -> u32 {
     if !(hz >= 23.0) {
         return fps;
     }
     let mut best: Option<u32> = None;
-    for n in 1..=10 {
+    for n in 1..=(hz / 10.0) as u32 {
         let rate = hz / n as f64;
         let whole = rate.round();
-        if (rate - whole).abs() > 0.1 || !(10.0..=240.0).contains(&whole) {
+        if (rate - whole).abs() > whole * 0.002 || !(10.0..=240.0).contains(&whole) {
             continue;
         }
         let r = whole as u32;
+        if r.abs_diff(fps) * 4 > fps {
+            continue;
+        }
         let closer = best.is_none_or(|b| r.abs_diff(fps) < b.abs_diff(fps) || (r.abs_diff(fps) == b.abs_diff(fps) && r > b));
         if closer {
             best = Some(r);
@@ -188,6 +192,15 @@ mod tests {
         assert_eq!(matched_fps(60, 59.94), 60);
         assert_eq!(matched_fps(60, 75.0), 75);
         assert_eq!(matched_fps(60, 120.0), 60);
+        // NTSC-style rates are their round ones.
+        assert_eq!(matched_fps(120, 119.88), 120);
+        assert_eq!(matched_fps(60, 119.88), 60);
+        assert_eq!(matched_fps(30, 59.94), 30);
+        assert_eq!(matched_fps(144, 239.76), 120);
+        // Nothing near enough: as asked.
+        assert_eq!(matched_fps(120, 165.0), 120);
+        assert_eq!(matched_fps(60, 500.0), 50);
+        assert_eq!(matched_fps(30, 480.0), 30);
         // Unknown refresh rate: as asked.
         assert_eq!(matched_fps(60, 0.0), 60);
         assert_eq!(matched_fps(60, f64::NAN), 60);

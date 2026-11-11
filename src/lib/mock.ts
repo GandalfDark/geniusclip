@@ -377,6 +377,10 @@ export function installMock() {
             }, 50);
           return null;
         }
+        case "clip_tracks":
+          return args.path === "/dev-clip.mp4"
+            ? { titles: ["Game + Voice + Mic", "Game", "Mic", "Voice"], mix: true, files: [], peaks: [] }
+            : { titles: [], mix: false, files: [], peaks: [] };
         case "clip_audio": {
           if (args.path !== "/dev-clip.mp4")
             return { titles: [], mix: false, files: [], peaks: [] };
@@ -407,6 +411,10 @@ export function installMock() {
           console.log("[mock] trim_media", args);
           return null;
         case "start_overhead_check":
+          return;
+        case "media_codec":
+          return new URLSearchParams(location.search).get("codec") ?? "h264";
+        case "open_codec_store":
           return;
         case "set_perf_overlay":
           settings.perfOverlay.enabled = args.on;

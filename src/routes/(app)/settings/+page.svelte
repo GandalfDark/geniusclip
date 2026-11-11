@@ -12,6 +12,7 @@
   import MicTest from '$lib/components/MicTest.svelte';
   import Logo from '$lib/components/Logo.svelte';
   import { api } from '$lib/api';
+  import { detectPlayback } from '$lib/playback';
   import { cascade, rise } from '$lib/motion';
   import { app } from '$lib/app.svelte';
   import { ACCENTS } from '$lib/accents';
@@ -214,6 +215,11 @@
     }
   }
 
+  // What the built-in player can play (checked once; extensions installed
+  // meanwhile show after a restart).
+  $effect(() => {
+    if (!app.codecPlayback) detectPlayback().then((p) => (app.codecPlayback = p)).catch(() => {});
+  });
   const current = $derived(snap.monitors.find((m) => m.id === s.engine.monitor) ?? snap.monitors.find((m) => m.primary));
   // What "Match the monitor's refresh rate" does on the recorded monitor.
   const refreshHint = $derived.by(() => {
@@ -221,7 +227,9 @@
     const hz = current?.refreshHz ?? 0;
     if (!hz) return '';
     const rate = matchedFps(s.engine.fps, hz);
-    return rate === s.engine.fps ? app.t('set.matchRefreshSame', { fps: s.engine.fps, hz }) : app.t('set.matchRefreshOn', { fps: s.engine.fps, rate, hz });
+    // 59.94, not 59.9400599...
+    const shown = new Intl.NumberFormat(app.lang, { maximumFractionDigits: 2 }).format(hz);
+    return rate === s.engine.fps ? app.t('set.matchRefreshSame', { fps: s.engine.fps, hz: shown }) : app.t('set.matchRefreshOn', { fps: s.engine.fps, rate, hz: shown });
   });
   const resOptions = $derived(
     (
@@ -336,6 +344,14 @@
             })}
           />
         </Row>
+        {#if (s.engine.codec === 'hevc' || s.engine.codec === 'av1') && app.codecPlayback && !app.codecPlayback[s.engine.codec]}
+          {@const codec = s.engine.codec}
+          <div class="memwarn">
+            <Icon name="alert" size={16} />
+            <span>{app.t('set.codecNoPlay', { codec: codecName(codec) })}</span>
+            <button class="btn sm" onclick={() => api.openCodecStore(codec)}>{app.t('set.codecInstall')}</button>
+          </div>
+        {/if}
         {#if snap.monitors.length > 1}
           <Row label={app.t('set.monitor')}>
             <Select

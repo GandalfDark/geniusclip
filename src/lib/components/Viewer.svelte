@@ -4,12 +4,12 @@
 
 <script lang="ts">
   import { listen } from '@tauri-apps/api/event';
+  import { getCurrentWindow } from '@tauri-apps/api/window';
   import { onDestroy, onMount, tick } from 'svelte';
   import type { Attachment } from 'svelte/attachments';
   import { fade } from 'svelte/transition';
   import { DUR, EASE, reduced, rise } from '$lib/motion';
   import Icon, { type IconName } from './Icon.svelte';
-  import Segmented from './Segmented.svelte';
   import Waveform from './Waveform.svelte';
   import { api, fileUrl, type ClipAudio } from '$lib/api';
   import { app } from '$lib/app.svelte';
@@ -79,10 +79,13 @@
   async function close() {
     if (closing) return;
     closing = true;
+    // No thumbnail flying while the window changes size.
+    const wasFull = full;
+    if (wasFull) setFull(false);
     const cardEl = document.querySelector<HTMLElement>(`[data-path="${CSS.escape(entry.path)}"]`);
     const card = cardEl?.querySelector<HTMLElement>('.thumb');
     const img = card?.querySelector('img');
-    if (card && !reduced()) {
+    if (card && !reduced() && !wasFull) {
       video?.pause();
       const player = fit(stageEl.getBoundingClientRect(), aspect());
       panel.animate([{ opacity: 1 }, { opacity: 0, transform: 'scale(0.985)' }], { duration: DUR, easing: EASE, fill: 'forwards' });
@@ -95,10 +98,24 @@
   let video = $state<HTMLVideoElement | null>(null);
   /** The built-in player couldn't decode this clip. */
   let playError = $state(false);
+  /** The clip that failed is HEVC or AV1: a Windows extension plays it. */
+  let missingCodec = $state<'hevc' | 'av1' | null>(null);
   function onVideoError(e: Event) {
     const v = e.currentTarget as HTMLVideoElement;
+    failed(v.error?.code ?? 0, v.error?.message ?? '');
+  }
+  /** Says why the clip can't be shown and, for HEVC and AV1, what would show it. */
+  function failed(code: number, message: string) {
     playError = true;
-    api.logPlaybackError(entry.path, v.error?.code ?? 0, v.error?.message ?? '').catch(() => {});
+    video?.pause();
+    const path = entry.path;
+    api.logPlaybackError(path, code, message).catch(() => {});
+    api
+      .mediaCodec(path)
+      .then((c) => {
+        if (entry.path === path) missingCodec = c === 'hevc' || c === 'av1' ? c : null;
+      })
+      .catch(() => {});
   }
   let current = $state(0);
   let total = $state(0);
@@ -129,10 +146,24 @@
   // library's current listing of it.
   let fav = $derived(!!(app.media.find((m) => m.path === entry.path) ?? entry).favorite);
   let index = $derived(list.findIndex((e) => e.path === entry.path));
+  /** The clip shown: `entry` is a new object when the same clip is starred. */
+  let shownPath = $derived(entry.path);
 
   $effect(() => {
-    entry.path;
+    shownPath;
+    current = 0;
+    total = 0;
+    start = 0;
+    end = 0;
+    paused = true;
+    tracks = [];
+    tracksOn = false;
+    peekOn = false;
+    peekFailed = false;
+    peekT = null;
+    wake();
     playError = false;
+    missingCodec = null;
     trimming = false;
     renaming = false;
     confirmDelete = false;
@@ -200,8 +231,50 @@
   }
 
   $effect(() => {
-    if (trimming && isVideo && audioFor !== entry.path) loadAudio(entry.path);
+    if (trimming && isVideo && audioFor !== entry.path) audioLoad = loadAudio(entry.path);
   });
+
+  // The buttons for switching tracks while watching. Only their titles are
+  // read here: the tracks are prepared when one is first switched.
+  type TrackButton = { track: number; label: string; icon: IconName; offIcon: IconName };
+  let tracks = $state.raw<TrackButton[]>([]);
+  /** A track was switched on this clip: the separate tracks are what is heard. */
+  let tracksOn = $state(false);
+  let audioLoad: Promise<void> = Promise.resolve();
+
+  function trackButton(kind: string, track: number): TrackButton | null {
+    if (kind === 'Game') return { track, label: app.t('trim.game'), icon: 'game', offIcon: 'speakerOff' };
+    if (kind === 'Mic') return { track, label: app.t('trim.mic'), icon: 'mic', offIcon: 'micOff' };
+    if (kind === 'Voice') return { track, label: app.t('trim.voice'), icon: 'headphones', offIcon: 'speakerOff' };
+    return null;
+  }
+
+  $effect(() => {
+    const path = shownPath;
+    if (!isVideo) return;
+    api
+      .clipTracks(path)
+      .then((a) => {
+        if (entry.path === path && a.mix) tracks = a.titles.flatMap((kind, k) => trackButton(kind, k) ?? []);
+      })
+      .catch(() => {});
+  });
+
+  async function toggleTrack(track: number) {
+    const path = entry.path;
+    tracksOn = true;
+    if (audioFor !== path) audioLoad = loadAudio(path);
+    await audioLoad;
+    if (entry.path !== path) return;
+    if (!lanes.length) {
+      // Not prepared (the log says why): the next press tries again.
+      tracksOn = false;
+      audioFor = '';
+      return;
+    }
+    const lane = lanes.find((l) => l.track === track);
+    if (lane) lane.muted = !lane.muted;
+  }
 
   // While the lanes are shown, the video's own (mixed) sound is silenced in
   // the audio graph and the separate tracks play in sync through gain nodes,
@@ -212,7 +285,7 @@
   /** The video's own route into the graph (an element can be wired only once). */
   let videoNodes: { el: HTMLVideoElement; src: MediaElementAudioSourceNode; gain: GainNode } | null = null;
   let players = $state.raw<{ el: HTMLAudioElement; gain: GainNode; src: MediaElementAudioSourceNode }[]>([]);
-  let previewing = $derived(trimming && lanes.length > 0 && !!video);
+  let previewing = $derived((trimming || tracksOn || lanes.some((l) => l.muted || l.gain !== 1)) && lanes.length > 0 && !!video);
 
   // Each clip gets a new <video>: the previous one's nodes are let go, or its
   // decoder stays alive until the viewer closes.
@@ -226,9 +299,19 @@
   $effect(() => {
     const v = video;
     return () => {
-      if (v) releaseVideo(v);
+      if (!v) return;
+      releaseVideo(v);
+      unload(v);
     };
   });
+
+  // Its decoder and file request end now, not at garbage collection:
+  // leafing through clips must not leave the next one waiting for them.
+  function unload(el: HTMLVideoElement) {
+    el.removeAttribute('src');
+    el.load();
+  }
+  const unloaded: Attachment<HTMLVideoElement> = (el) => () => unload(el);
 
   $effect(() => {
     if (!previewing || !video) return;
@@ -263,6 +346,7 @@
       for (const p of ps) {
         if (force || Math.abs(p.el.currentTime - v.currentTime) > 0.08) p.el.currentTime = v.currentTime;
         p.el.playbackRate = v.playbackRate;
+        p.el.preservesPitch = v.preservesPitch;
       }
     };
     const play = () => {
@@ -377,6 +461,14 @@
     total = video?.duration ?? 0;
     start = 0;
     end = total;
+    // The speed control stays as it is from clip to clip; each <video> starts at 1×.
+    if (video) applySpeed(video);
+  }
+
+  // A video track this PC can't decode (HEVC or AV1 without the Windows
+  // extension) is dropped: the sound plays over black, with no error.
+  function loadedData() {
+    if (video && !video.videoWidth && entry.width) failed(0, 'no video track decoded');
   }
 
   function go(delta: number) {
@@ -386,8 +478,136 @@
     if (next) onselect(next);
   }
 
+  // --- The controls lie over the picture and fade while a clip plays undisturbed.
+  const HIDE_AFTER = 2500;
+  let paused = $state(true);
+  let idle = $state(false);
+  let overChrome = $state(false);
+  let idleTimer: ReturnType<typeof setTimeout> | undefined;
+  onDestroy(() => clearTimeout(idleTimer));
+  function wake() {
+    idle = false;
+    clearTimeout(idleTimer);
+    idleTimer = setTimeout(() => (idle = true), HIDE_AFTER);
+  }
+  let quiet = $derived(idle && isVideo && !paused && !trimming && !overChrome && !renaming && !confirmDelete && !busy && !playError);
+
+  function togglePlay() {
+    if (!video) return;
+    if (video.paused) video.play().catch(() => {});
+    else video.pause();
+  }
+  function skip(by: number) {
+    if (video) video.currentTime = Math.max(0, Math.min(total, video.currentTime + by));
+  }
+
+  // The window itself goes fullscreen, with these controls in it.
+  let full = $state(false);
+  function setFull(on: boolean) {
+    full = on;
+    try {
+      getCurrentWindow().setFullscreen(on).catch(() => {});
+    } catch {
+      /* the mock UI has no window */
+    }
+  }
+  onDestroy(() => {
+    if (full) setFull(false);
+  });
+
+  // Volume is remembered from clip to clip and between runs.
+  const VOLUME_KEY = 'gc.player.volume';
+  function savedVolume(): { volume?: unknown; muted?: unknown } {
+    try {
+      return JSON.parse(localStorage.getItem(VOLUME_KEY) ?? '{}') ?? {};
+    } catch {
+      return {};
+    }
+  }
+  const saved = savedVolume();
+  let volume = $state(typeof saved.volume === 'number' ? Math.max(0, Math.min(1, saved.volume)) : 1);
+  let muted = $state(saved.muted === true);
+  $effect(() => {
+    if (video) {
+      video.volume = volume;
+      video.muted = muted;
+    }
+  });
+  $effect(() => {
+    try {
+      localStorage.setItem(VOLUME_KEY, JSON.stringify({ volume, muted }));
+    } catch {
+      /* it just isn't remembered */
+    }
+  });
+
+  let seekEl: HTMLElement | null = $state(null);
+  const fraction = (el: HTMLElement, x: number) => {
+    const r = el.getBoundingClientRect();
+    return Math.max(0, Math.min(1, (x - r.left) / r.width));
+  };
+
+  function seekDrag(e: PointerEvent) {
+    const el = seekEl;
+    if (!el) return;
+    const move = (ev: PointerEvent) => {
+      if (video) video.currentTime = fraction(el, ev.clientX) * total;
+    };
+    move(e);
+    const up = () => {
+      window.removeEventListener('pointermove', move);
+      window.removeEventListener('pointerup', up);
+    };
+    window.addEventListener('pointermove', move);
+    window.addEventListener('pointerup', up);
+  }
+
+  // The frame under the pointer, from a second <video> made on the first
+  // hover. Seeks don't pile up: only the newest position waits for the last.
+  const PEEK_HALF = 90;
+  let peekOn = $state(false);
+  let peekEl: HTMLVideoElement | null = $state(null);
+  let peekT = $state<number | null>(null);
+  let peekX = $state(0);
+  let peekFailed = $state(false);
+  let peekNext: number | null = null;
+
+  function peek(e: PointerEvent) {
+    if (!seekEl || !total) return;
+    const f = fraction(seekEl, e.clientX);
+    const width = seekEl.getBoundingClientRect().width;
+    peekT = f * total;
+    peekX = Math.max(PEEK_HALF, Math.min(width - PEEK_HALF, f * width));
+    peekOn = true;
+    if (peekEl?.seeking) peekNext = peekT;
+    else if (peekEl) peekEl.currentTime = peekT;
+  }
+  function peekLoaded() {
+    if (peekEl && peekT !== null) peekEl.currentTime = peekT;
+  }
+  function peeked() {
+    if (peekEl && peekNext !== null) peekEl.currentTime = peekNext;
+    peekNext = null;
+  }
+
+  // Neighbouring clips along the bottom edge.
+  const REEL_SIDE = 3;
+  let reel = $derived(list.slice(Math.max(0, index - REEL_SIDE), index + REEL_SIDE + 1));
+  let thumbs = $state.raw<Record<string, string>>({});
+  const thumbsAsked = new Set<string>();
+  $effect(() => {
+    for (const { path } of reel) {
+      if (thumbsAsked.has(path)) continue;
+      thumbsAsked.add(path);
+      api
+        .thumbnail(path)
+        .then((t) => (thumbs = { ...thumbs, [path]: fileUrl(t) }))
+        .catch(() => {});
+    }
+  });
+
   // The viewer is modal: Tab cycles through its own controls only.
-  const FOCUSABLE = 'button:not(:disabled), input:not(:disabled), video[controls], [tabindex]:not([tabindex="-1"])';
+  const FOCUSABLE = 'button:not(:disabled), input:not(:disabled), [tabindex]:not([tabindex="-1"])';
   function trapTab(e: KeyboardEvent) {
     const items = [...panel.querySelectorAll<HTMLElement>(FOCUSABLE)].filter((el) => el.getClientRects().length > 0);
     const at = document.activeElement;
@@ -402,27 +622,35 @@
    *  plays and pauses. Never to a button: after a mouse click focus stays on
    *  it (WebView2 may even treat that focus as keyboard focus), and Space
    *  would click it again — on "Delete? Sure" that deletes the clip. Buttons
-   *  still work with Enter. */
+   *  still work with Enter. The seek bar leaves its keys to the viewer too. */
   function onControl() {
     const at = document.activeElement;
-    return !!at && at !== panel && at.matches('input, select, textarea, [role="slider"]');
+    return !!at && at !== panel && at.matches('input, select, textarea, [role="slider"]:not(.seek)');
   }
 
   function onkey(e: KeyboardEvent) {
     if (closing) return;
+    wake();
     if (e.key === 'Tab') return trapTab(e);
     // Already handled by the focused control (a trim handle, a lane).
     if (renaming || e.defaultPrevented) return;
-    if (e.key === 'Escape') close();
+    if (e.key === 'Escape') full ? setFull(false) : close();
     else if (e.key === 'ArrowLeft' && (!isVideo || e.ctrlKey)) go(-1);
     else if (e.key === 'ArrowRight' && (!isVideo || e.ctrlKey)) go(1);
-    else if (isVideo && e.code === 'Space' && !onControl()) {
+    else if (isVideo && (e.key === 'ArrowLeft' || e.key === 'ArrowRight') && !onControl()) {
+      e.preventDefault();
+      skip(e.key === 'ArrowLeft' ? -5 : 5);
+    } else if (isVideo && e.code === 'Space' && !onControl()) {
       e.preventDefault();
       // Take focus off a mouse-clicked button so the key can't activate it.
       if (document.activeElement instanceof HTMLButtonElement) panel.focus({ preventScroll: true });
-      if (video) video.paused ? video.play() : video.pause();
+      togglePlay();
     } else if (isVideo && e.code === 'KeyI') setIn();
     else if (isVideo && e.code === 'KeyO') setOut();
+    else if (!e.ctrlKey && !e.altKey && !e.metaKey && !onControl()) {
+      if (isVideo && e.code === 'KeyM') muted = !muted;
+      else if (e.code === 'KeyF') setFull(!full);
+    }
   }
 
   /** Shortest selection, in seconds. */
@@ -430,10 +658,12 @@
   const tenth = (t: number) => Math.round(t * 10) / 10;
 
   function setIn() {
+    if (!total) return;
     trimming = true;
     start = Math.min(current, end - MIN_LEN);
   }
   function setOut() {
+    if (!total) return;
     trimming = true;
     end = Math.max(current, start + MIN_LEN);
   }
@@ -496,6 +726,8 @@
     el.preservesPitch = speed === 1;
   }
   const speedLabel = (v: number) => `${new Intl.NumberFormat(app.lang).format(v)}×`;
+  const SPEEDS = [1, 0.5, 0.25];
+  const nextSpeed = () => setSpeed(SPEEDS[(SPEEDS.indexOf(speed) + 1) % SPEEDS.length]);
 
   async function trim(replace: boolean) {
     if (busy) return;
@@ -579,8 +811,8 @@
 <svelte:window onkeydown={onkey} />
 
 <div class="backdrop" in:fade={{ duration: DUR }} out:fade={{ duration: 160 }} onclick={close} role="presentation"></div>
-<div class="viewer" bind:this={panel} role="dialog" aria-modal="true" aria-label={entry.name} tabindex="-1">
-  <header>
+<div class="viewer" class:full class:docked={trimming} class:quiet bind:this={panel} role="dialog" aria-modal="true" aria-label={entry.name} tabindex="-1" onpointermove={wake}>
+  <header role="presentation" onpointerenter={() => (overChrome = true)} onpointerleave={() => (overChrome = false)}>
     <div class="title">
       {#if renaming}
         <!-- svelte-ignore a11y_autofocus -->
@@ -627,8 +859,9 @@
     {/if}
     {#key entry.path}
       {#if isVideo}
+        <!-- Read-only (NaN is never written): a two-way binding would start each new <video> where the last clip stopped. -->
         <!-- svelte-ignore a11y_media_has_caption -->
-        <video bind:this={video} src={fileUrl(entry.path)} crossorigin="anonymous" controls autoplay bind:currentTime={current} onloadedmetadata={loaded} onerror={onVideoError}></video>
+        <video bind:this={video} src={fileUrl(entry.path)} crossorigin="anonymous" autoplay bind:currentTime={() => NaN, (t) => (current = t)} onloadedmetadata={loaded} onloadeddata={loadedData} onerror={onVideoError} onplay={() => (paused = false)} onpause={() => (paused = true)} onclick={togglePlay} ondblclick={() => setFull(!full)}></video>
       {:else}
         <img src={fileUrl(entry.path)} alt={entry.name} />
       {/if}
@@ -636,8 +869,16 @@
     {#if playError}
       <div class="playerr">
         <Icon name="alert" size={22} />
-        <p>{app.t('player.error')}</p>
-        <button class="btn primary" onclick={() => api.openPath(entry.path)}>{app.t('player.openExternal')}</button>
+        {#if missingCodec}
+          {@const codec = missingCodec}
+          <p>{app.t(codec === 'hevc' ? 'player.needHevc' : 'player.needAv1')}</p>
+          <button class="btn primary" onclick={() => api.openCodecStore(codec)}>{app.t('player.install')}</button>
+          <span class="after">{app.t('player.afterInstall')}</span>
+          <button class="btn sm ghost" onclick={() => api.openPath(entry.path)}>{app.t('player.openOther')}</button>
+        {:else}
+          <p>{app.t('player.error')}</p>
+          <button class="btn primary" onclick={() => api.openPath(entry.path)}>{app.t('player.openExternal')}</button>
+        {/if}
       </div>
     {/if}
     {#if index < list.length - 1}
@@ -645,100 +886,153 @@
     {/if}
   </div>
 
-  {#if isVideo && total > 0}
+  <div class="bar" role="presentation" onpointerenter={() => (overChrome = true)} onpointerleave={() => (overChrome = false)}>
+    {#if isVideo}
+      {#if !trimming}
+        <div
+          class="seek"
+          bind:this={seekEl}
+          role="slider"
+          tabindex="0"
+          aria-label={app.t('player.seek')}
+          aria-valuemin={0}
+          aria-valuemax={tenth(total)}
+          aria-valuenow={tenth(current)}
+          aria-valuetext={preciseTime(current)}
+          onpointerdown={seekDrag}
+          onpointermove={peek}
+          onpointerleave={() => (peekT = null)}
+        >
+          <div class="rail"><div class="done" style:width="{total ? (current / total) * 100 : 0}%"></div></div>
+          <div class="knob" style:left="{total ? (current / total) * 100 : 0}%"></div>
+          {#if peekOn}
+            <div class="peek" class:show={peekT !== null} style:left="{peekX}px">
+              {#if !peekFailed}
+                <!-- svelte-ignore a11y_media_has_caption -->
+                <video bind:this={peekEl} src={fileUrl(entry.path)} style:aspect-ratio={aspect()} preload="auto" muted tabindex="-1" aria-hidden="true" onloadedmetadata={peekLoaded} onseeked={peeked} onerror={() => (peekFailed = true)} {@attach unloaded}></video>
+              {/if}
+              <span class="mono">{preciseTime(peekT ?? 0)}</span>
+            </div>
+          {/if}
+        </div>
+      {/if}
+      <div class="controls">
+        <button class="ctl" title={app.t(paused ? 'player.play' : 'player.pause')} aria-label={app.t(paused ? 'player.play' : 'player.pause')} onclick={togglePlay}><Icon name={paused ? 'play' : 'pause'} size={22} /></button>
+        <button class="ctl seconds" title={app.t('player.back5')} aria-label={app.t('player.back5')} onclick={() => skip(-5)}><Icon name="back5" size={20} /></button>
+        <button class="ctl seconds" title={app.t('player.forward5')} aria-label={app.t('player.forward5')} onclick={() => skip(5)}><Icon name="forward5" size={20} /></button>
+        <span class="clock mono">{preciseTime(current)} <span>/ {preciseTime(total)}</span></span>
+        <button class="ctl" title={app.t(muted ? 'player.unmute' : 'player.mute')} aria-label={app.t(muted ? 'player.unmute' : 'player.mute')} onclick={() => (muted = !muted)}><Icon name={muted ? 'speakerOff' : 'speaker'} size={20} /></button>
+        <!-- Focus goes back after a drag, or Space and the arrows would stay with the slider. -->
+        <input class="vol" type="range" min="0" max="1" step="0.01" aria-label={app.t('player.volume')} style:--v="{(muted ? 0 : volume) * 100}%" bind:value={volume} oninput={() => (muted = false)} onpointerup={() => panel.focus({ preventScroll: true })} />
+        <span class="grow"></span>
+        {#each tracks as t (t.track)}
+          {@const lane = lanes.find((l) => l.track === t.track)}
+          <button class="ctl" class:on={!lane?.muted} class:wait={tracksOn && !lanes.length} title={t.label} aria-label={t.label} aria-pressed={!lane?.muted} onclick={() => toggleTrack(t.track)}><Icon name={lane?.muted ? t.offIcon : t.icon} size={19} /></button>
+        {/each}
+        <button class="ctl speed mono" title={app.t('player.speed')} aria-label={app.t('player.speed')} onclick={nextSpeed}>{speedLabel(speed)}</button>
+        <button class="ctl" class:on={trimming} disabled={!total} title={app.t('gallery.trim')} aria-label={app.t('gallery.trim')} aria-pressed={trimming} onclick={() => (trimming = !trimming)}><Icon name="trim" size={20} /></button>
+        <button class="ctl" title={app.t(full ? 'player.exitFullscreen' : 'player.fullscreen')} aria-label={app.t(full ? 'player.exitFullscreen' : 'player.fullscreen')} onclick={() => setFull(!full)}><Icon name={full ? 'fullscreenExit' : 'fullscreen'} size={20} /></button>
+      </div>
+    {/if}
+    {#if reel.length > 1 && !trimming}
+      <div class="reel">
+        {#each reel as e (e.path)}
+          <button class="frame" class:on={e.path === entry.path} disabled={busy} title={e.name} aria-label={e.name} aria-current={e.path === entry.path} onclick={() => e.path !== entry.path && onselect(e)}>
+            {#if thumbs[e.path]}<img src={thumbs[e.path]} alt="" />{/if}
+          </button>
+        {/each}
+      </div>
+    {/if}
+  </div>
+
+  {#if isVideo && total > 0 && trimming}
     <div class="trim">
       <div class="trim-head">
-        <button class="btn sm" class:on={trimming} onclick={() => (trimming = !trimming)}><Icon name="trim" size={16} />{app.t('gallery.trim')}</button>
-        <Segmented mono label={app.t('player.speed')} value={speed} onchange={setSpeed} options={[1, 0.5, 0.25].map((v) => ({ value: v, label: speedLabel(v) }))} />
-        {#if trimming}
-          <span class="times mono">{preciseTime(start)} – {preciseTime(end)} <span class="len">{preciseTime(end - start)}</span></span>
-          <span class="grow"></span>
-          <button class="btn sm ghost" onclick={setIn}>{app.t('gallery.setIn')}</button>
-          <button class="btn sm ghost" onclick={setOut}>{app.t('gallery.setOut')}</button>
-          <button class="btn sm" disabled={busy} onclick={() => trim(true)}>{app.t('gallery.replace')}</button>
-          <button class="btn sm primary" disabled={busy} onclick={() => trim(false)}>{app.t('gallery.saveCopy')}</button>
-        {/if}
+        <span class="times mono">{preciseTime(start)} – {preciseTime(end)} <span class="len">{preciseTime(end - start)}</span></span>
+        <span class="grow"></span>
+        <button class="btn sm ghost" onclick={setIn}>{app.t('gallery.setIn')}</button>
+        <button class="btn sm ghost" onclick={setOut}>{app.t('gallery.setOut')}</button>
+        <button class="btn sm" disabled={busy} onclick={() => trim(true)}>{app.t('gallery.replace')}</button>
+        <button class="btn sm primary" disabled={busy} onclick={() => trim(false)}>{app.t('gallery.saveCopy')}</button>
       </div>
-      {#if trimming}
-        <div class="timeline" in:rise={{ y: 6, duration: 240 }}>
-          <div class="heads">
-            <div class="lane-head video-head"><Icon name="film" size={16} />{app.t('trim.video')}</div>
-            {#if audioPending && !lanes.length}
-              <div class="lane-head pending" out:fade={{ duration: 150 }}>
-                <Icon name="speaker" size={17} /><span class="name">{app.t('trim.audio')}</span>
-                <span class="val mono">{Math.round(audioDone * 100)}%</span>
-              </div>
-            {/if}
-            {#each lanes as l (l.track)}
-              <div class="lane-head" in:fade={{ duration: 200 }}>
-                <button class="mute" class:off={l.muted} title={app.t(l.muted ? 'trim.unmute' : 'trim.mute')} onclick={() => (l.muted = !l.muted)}>
-                  <Icon name={l.muted ? l.offIcon : l.icon} size={17} />
-                </button>
-                <span class="name">{l.label}</span>
-                <span class="val mono" class:changed={!l.muted && l.gain !== 1}>{l.muted ? '—' : `${Math.round(l.gain * 100)}%`}</span>
-              </div>
-            {/each}
-          </div>
-          <div class="bodies">
-          <div class="track" bind:this={track} onpointerdown={(e) => drag('seek', e)} role="presentation">
-            <div class="dim" style:left="0" style:width="{(start / total) * 100}%"></div>
-            <div class="dim" style:left="{(end / total) * 100}%" style:right="0"></div>
-            <div class="sel" style:left="{(start / total) * 100}%" style:width="{((end - start) / total) * 100}%"></div>
-            <div
-              class="handle in"
-              style:left="{(start / total) * 100}%"
-              role="slider"
-              tabindex="0"
-              aria-label={app.t('trim.start')}
-              aria-valuemin={0}
-              aria-valuemax={tenth(end - MIN_LEN)}
-              aria-valuenow={tenth(start)}
-              aria-valuetext={preciseTime(start)}
-              onpointerdown={(e) => (e.stopPropagation(), drag('start', e))}
-              onkeydown={(e) => handleKey('start', e)}
-            ></div>
-            <div
-              class="handle out"
-              style:left="{(end / total) * 100}%"
-              role="slider"
-              tabindex="0"
-              aria-label={app.t('trim.end')}
-              aria-valuemin={tenth(start + MIN_LEN)}
-              aria-valuemax={tenth(total)}
-              aria-valuenow={tenth(end)}
-              aria-valuetext={preciseTime(end)}
-              onpointerdown={(e) => (e.stopPropagation(), drag('end', e))}
-              onkeydown={(e) => handleKey('end', e)}
-            ></div>
-          </div>
+      <div class="timeline" in:rise={{ y: 6, duration: 240 }}>
+        <div class="heads">
+          <div class="lane-head video-head"><Icon name="film" size={16} />{app.t('trim.video')}</div>
           {#if audioPending && !lanes.length}
-            <div class="lane pending" out:fade={{ duration: 150 }} role="progressbar" aria-label={app.t('trim.audio')} aria-valuemin={0} aria-valuemax={100} aria-valuenow={Math.round(audioDone * 100)}>
-              <div class="fill" style:width="{audioDone * 100}%"></div>
+            <div class="lane-head pending" out:fade={{ duration: 150 }}>
+              <Icon name="speaker" size={17} /><span class="name">{app.t('trim.audio')}</span>
+              <span class="val mono">{Math.round(audioDone * 100)}%</span>
             </div>
           {/if}
           {#each lanes as l (l.track)}
-            <div
-              class="lane"
-              in:fade={{ duration: 200 }}
-              title={app.t('trim.volumeHint')}
-              role="slider"
-              tabindex="0"
-              aria-label={l.label}
-              aria-valuemin={0}
-              aria-valuemax={200}
-              aria-valuenow={Math.round(l.gain * 100)}
-              onpointerdown={(e) => laneDrag(l, e)}
-              ondblclick={() => setGain(l, 1)}
-              onkeydown={(e) => laneKey(l, e)}
-              {@attach wheel(l)}
-            >
-              <Waveform peaks={peaks[l.track] ?? []} gain={l.gain} muted={l.muted} from={start / total} to={end / total} />
+            <div class="lane-head" in:fade={{ duration: 200 }}>
+              <button class="mute" class:off={l.muted} title={app.t(l.muted ? 'trim.unmute' : 'trim.mute')} onclick={() => (l.muted = !l.muted)}>
+                <Icon name={l.muted ? l.offIcon : l.icon} size={17} />
+              </button>
+              <span class="name">{l.label}</span>
+              <span class="val mono" class:changed={!l.muted && l.gain !== 1}>{l.muted ? '—' : `${Math.round(l.gain * 100)}%`}</span>
             </div>
           {/each}
-          <div class="head" style:left="{(current / total) * 100}%"></div>
-          </div>
         </div>
-      {/if}
+        <div class="bodies">
+        <div class="track" bind:this={track} onpointerdown={(e) => drag('seek', e)} role="presentation">
+          <div class="dim" style:left="0" style:width="{(start / total) * 100}%"></div>
+          <div class="dim" style:left="{(end / total) * 100}%" style:right="0"></div>
+          <div class="sel" style:left="{(start / total) * 100}%" style:width="{((end - start) / total) * 100}%"></div>
+          <div
+            class="handle in"
+            style:left="{(start / total) * 100}%"
+            role="slider"
+            tabindex="0"
+            aria-label={app.t('trim.start')}
+            aria-valuemin={0}
+            aria-valuemax={tenth(end - MIN_LEN)}
+            aria-valuenow={tenth(start)}
+            aria-valuetext={preciseTime(start)}
+            onpointerdown={(e) => (e.stopPropagation(), drag('start', e))}
+            onkeydown={(e) => handleKey('start', e)}
+          ></div>
+          <div
+            class="handle out"
+            style:left="{(end / total) * 100}%"
+            role="slider"
+            tabindex="0"
+            aria-label={app.t('trim.end')}
+            aria-valuemin={tenth(start + MIN_LEN)}
+            aria-valuemax={tenth(total)}
+            aria-valuenow={tenth(end)}
+            aria-valuetext={preciseTime(end)}
+            onpointerdown={(e) => (e.stopPropagation(), drag('end', e))}
+            onkeydown={(e) => handleKey('end', e)}
+          ></div>
+        </div>
+        {#if audioPending && !lanes.length}
+          <div class="lane pending" out:fade={{ duration: 150 }} role="progressbar" aria-label={app.t('trim.audio')} aria-valuemin={0} aria-valuemax={100} aria-valuenow={Math.round(audioDone * 100)}>
+            <div class="fill" style:width="{audioDone * 100}%"></div>
+          </div>
+        {/if}
+        {#each lanes as l (l.track)}
+          <div
+            class="lane"
+            in:fade={{ duration: 200 }}
+            title={app.t('trim.volumeHint')}
+            role="slider"
+            tabindex="0"
+            aria-label={l.label}
+            aria-valuemin={0}
+            aria-valuemax={200}
+            aria-valuenow={Math.round(l.gain * 100)}
+            onpointerdown={(e) => laneDrag(l, e)}
+            ondblclick={() => setGain(l, 1)}
+            onkeydown={(e) => laneKey(l, e)}
+            {@attach wheel(l)}
+          >
+            <Waveform peaks={peaks[l.track] ?? []} gain={l.gain} muted={l.muted} from={start / total} to={end / total} />
+          </div>
+        {/each}
+        <div class="head" style:left="{(current / total) * 100}%"></div>
+        </div>
+      </div>
     </div>
   {/if}
 </div>
@@ -774,6 +1068,20 @@
     border-radius: var(--r-lg);
     overflow: hidden;
   }
+  .viewer.full {
+    inset: 0;
+    z-index: 70;
+    border: 0;
+    border-radius: 0;
+  }
+  .viewer.quiet {
+    cursor: none;
+  }
+  .quiet header,
+  .quiet .bar,
+  .viewer.quiet .stage .nav {
+    opacity: 0;
+  }
   /* Focused on open only to take focus into the dialog: no ring. */
   .viewer:focus-visible {
     outline: none;
@@ -784,6 +1092,37 @@
     gap: 16px;
     padding: 10px 10px 10px 18px;
     border-bottom: 1px solid var(--line);
+    transition: opacity 0.2s;
+  }
+  /* Over the picture, except while trimming: nothing may hide the frame being cut. */
+  .viewer:not(.docked) header {
+    position: absolute;
+    inset: 0 0 auto;
+    z-index: 3;
+    padding-bottom: 36px;
+    border-bottom: 0;
+    background: linear-gradient(rgba(0, 0, 0, 0.76), transparent);
+    pointer-events: none;
+  }
+  .viewer:not(.docked) .title,
+  .viewer:not(.docked) .actions {
+    pointer-events: auto;
+  }
+  .viewer:not(.docked) h3 {
+    color: #fff;
+  }
+  .viewer:not(.docked) .meta {
+    color: rgba(255, 255, 255, 0.72);
+  }
+  .viewer:not(.docked) header .btn:not(.danger, .starred, .done) {
+    color: #fff;
+  }
+  .viewer:not(.docked) .send {
+    background: rgba(255, 255, 255, 0.14);
+    border-color: transparent;
+  }
+  .viewer:not(.docked) .sep {
+    background: rgba(255, 255, 255, 0.28);
   }
   .title {
     flex: 1;
@@ -854,6 +1193,11 @@
     color: var(--text-2);
     background: rgba(10, 10, 12, 0.85);
   }
+  .playerr .after {
+    margin-top: -4px;
+    font-size: 12px;
+    color: var(--text-3);
+  }
   .playerr p {
     margin: 0;
     max-width: 420px;
@@ -875,6 +1219,209 @@
     object-fit: contain;
     outline: none;
   }
+  .bar {
+    padding: 8px 14px;
+    border-top: 1px solid var(--line);
+    transition: opacity 0.2s;
+  }
+  .viewer:not(.docked) .bar {
+    position: absolute;
+    inset: auto 0 0;
+    z-index: 3;
+    padding: 48px 14px 12px;
+    border-top: 0;
+    background: linear-gradient(transparent, rgba(0, 0, 0, 0.84) 56%);
+    pointer-events: none;
+  }
+  .viewer:not(.docked) .bar > * {
+    pointer-events: auto;
+  }
+  .seek {
+    position: relative;
+    height: 16px;
+    margin-bottom: 4px;
+    display: flex;
+    align-items: center;
+    cursor: pointer;
+    touch-action: none;
+    outline: none;
+  }
+  .rail {
+    position: relative;
+    flex: 1;
+    height: 4px;
+    border-radius: 2px;
+    background: rgba(255, 255, 255, 0.3);
+    transition: height var(--dur-fast);
+  }
+  .seek:hover .rail,
+  .seek:focus-visible .rail {
+    height: 6px;
+  }
+  .done {
+    position: absolute;
+    inset: 0 auto 0 0;
+    border-radius: 2px;
+    background: var(--accent-grad);
+  }
+  .knob {
+    position: absolute;
+    top: 50%;
+    width: 13px;
+    height: 13px;
+    margin: -6.5px 0 0 -6.5px;
+    border-radius: 50%;
+    background: #fff;
+    pointer-events: none;
+  }
+  .peek {
+    position: absolute;
+    bottom: 22px;
+    width: 180px;
+    transform: translateX(-50%);
+    border-radius: var(--r-sm);
+    border: 1.5px solid rgba(255, 255, 255, 0.78);
+    overflow: hidden;
+    background: #000;
+    pointer-events: none;
+    opacity: 0;
+    transition: opacity 0.12s;
+  }
+  .peek.show {
+    opacity: 1;
+  }
+  .peek video {
+    display: block;
+    width: 100%;
+    object-fit: contain;
+  }
+  .peek span {
+    display: block;
+    padding: 2px;
+    text-align: center;
+    font-size: 11.5px;
+    color: #fff;
+  }
+  .controls {
+    container-type: inline-size;
+    display: flex;
+    align-items: center;
+    gap: 2px;
+  }
+  /* A narrow window: first what the keyboard can also do. */
+  @container (max-width: 620px) {
+    .vol {
+      display: none;
+    }
+  }
+  @container (max-width: 520px) {
+    .ctl.seconds {
+      display: none;
+    }
+  }
+  .ctl {
+    flex-shrink: 0;
+    width: 34px;
+    height: 34px;
+    display: grid;
+    place-items: center;
+    border-radius: var(--r-sm);
+    color: rgba(255, 255, 255, 0.9);
+    transition:
+      color var(--dur-fast),
+      background var(--dur-fast),
+      opacity var(--dur-fast);
+  }
+  .ctl:hover {
+    color: #fff;
+    background: rgba(255, 255, 255, 0.14);
+  }
+  .ctl.on {
+    color: var(--accent);
+    background: var(--accent-soft);
+  }
+  .ctl.wait,
+  .ctl:disabled {
+    opacity: 0.5;
+  }
+  .ctl.speed {
+    width: auto;
+    min-width: 40px;
+    margin: 0 4px;
+    padding: 0 8px;
+    font-size: 12px;
+    background: rgba(255, 255, 255, 0.1);
+  }
+  .clock {
+    margin: 0 8px;
+    font-size: 12.5px;
+    color: #fff;
+    white-space: nowrap;
+  }
+  .clock span {
+    color: rgba(255, 255, 255, 0.6);
+  }
+  .docked .ctl:not(.on) {
+    color: var(--text-2);
+  }
+  .docked .clock {
+    color: var(--text);
+  }
+  .docked .clock span {
+    color: var(--text-3);
+  }
+  .vol {
+    width: 72px;
+    height: 16px;
+    margin: 0 4px 0 2px;
+    appearance: none;
+    background: transparent;
+    cursor: pointer;
+  }
+  .vol::-webkit-slider-runnable-track {
+    height: 3px;
+    border-radius: 2px;
+    background: linear-gradient(to right, #fff var(--v), rgba(255, 255, 255, 0.3) var(--v));
+  }
+  .vol::-webkit-slider-thumb {
+    appearance: none;
+    width: 11px;
+    height: 11px;
+    margin-top: -4px;
+    border-radius: 50%;
+    background: #fff;
+  }
+  .reel {
+    display: flex;
+    justify-content: center;
+    gap: 6px;
+    margin-top: 8px;
+  }
+  .frame {
+    position: relative;
+    width: 78px;
+    aspect-ratio: 16 / 9;
+    border-radius: 6px;
+    overflow: hidden;
+    background: #000;
+    opacity: 0.62;
+    transition: opacity var(--dur-fast);
+  }
+  .frame:hover,
+  .frame:focus-visible {
+    opacity: 1;
+  }
+  .frame.on {
+    opacity: 1;
+    outline: 2px solid var(--accent);
+    outline-offset: 1px;
+  }
+  .frame img {
+    display: block;
+    width: 100%;
+    height: 100%;
+    object-fit: cover;
+  }
   .nav {
     position: absolute;
     top: 50%;
@@ -887,7 +1434,7 @@
     background: rgba(20, 20, 22, 0.85);
     border: 1px solid var(--line-2);
     color: var(--text-2);
-    z-index: 2;
+    z-index: 4;
     opacity: 0;
     transition: opacity 0.15s;
   }
@@ -913,14 +1460,9 @@
     align-items: center;
     gap: 8px;
   }
-  .btn.on {
-    border-color: var(--accent);
-    color: var(--accent);
-  }
   .times {
     font-size: 12px;
     color: var(--text-2);
-    margin-left: 6px;
   }
   .len {
     color: var(--accent);

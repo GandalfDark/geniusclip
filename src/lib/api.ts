@@ -22,10 +22,13 @@ export const api = {
   trimMedia: (path: string, start: number, end: number, replace: boolean, gains: number[] | null = null, speed = 1) =>
     invoke<MediaEntry | null>('trim_media', { path, start, end, replace, gains, speed }),
   clipAudio: (path: string) => invoke<ClipAudio>('clip_audio', { path }),
+  clipTracks: (path: string) => invoke<ClipAudio>('clip_tracks', { path }),
   autoclipStatus: () => invoke<AutoStatus>('autoclip_status'),
   perfAccess: () => invoke<PerfAccess>('perf_access'),
   setPerfOverlay: (on: boolean) => invoke<void>('set_perf_overlay', { on }),
   startOverheadCheck: () => invoke<void>('start_overhead_check'),
+  mediaCodec: (path: string) => invoke<string>('media_codec', { path }),
+  openCodecStore: (codec: 'hevc' | 'av1') => invoke<void>('open_codec_store', { codec }),
   grantPerfAccess: () => invoke<boolean>('grant_perf_access'),
   openPath: (path: string) => invoke<void>('open_path', { path }),
   /** Logs a built-in player failure with the file's format (for problem reports). */

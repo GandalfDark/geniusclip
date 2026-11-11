@@ -36,6 +36,9 @@ class AppStore {
   /** "Only in games" holds capture until a game shows up. */
   waitingForGame = $state(false);
   /** Codecs the GPU can encode (null until checked). */
+  /** Whether this PC's built-in player can play HEVC / AV1 clips (Windows
+   *  extensions); null until checked. */
+  codecPlayback = $state<{ hevc: boolean; av1: boolean } | null>(null);
   supportedCodecs = $state<string[] | null>(null);
   notices = $state<Notice[]>([]);
   savedPulse = $state(0);

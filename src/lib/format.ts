@@ -128,11 +128,12 @@ export function releaseNotes(notes: string): NotesBlock[] {
 export function matchedFps(fps: number, hz: number): number {
   if (!(hz >= 23)) return fps;
   let best: number | null = null;
-  for (let n = 1; n <= 10; n++) {
+  for (let n = 1; n <= Math.floor(hz / 10); n++) {
     const rate = hz / n;
     const whole = Math.round(rate);
-    if (Math.abs(rate - whole) > 0.1 || whole < 10 || whole > 240) continue;
+    if (Math.abs(rate - whole) > whole * 0.002 || whole < 10 || whole > 240) continue;
     const d = Math.abs(whole - fps);
+    if (d * 4 > fps) continue;
     if (best === null || d < Math.abs(best - fps) || (d === Math.abs(best - fps) && whole > best)) best = whole;
   }
   return best ?? fps;

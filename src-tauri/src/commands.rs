@@ -165,8 +165,8 @@ pub(crate) fn estimate_for(settings: &Settings) -> Estimate {
     let m = crate::monitors::pick(&mons, settings.engine.monitor.as_deref());
     let (sw, sh) = m.map(|m| (m.width, m.height)).unwrap_or((1920, 1080));
     let (w, h) = geniusclip_engine::output_size(&settings.engine, sw, sh);
-    let hz = m.map_or(0, |m| m.refresh_hz);
-    let fps = if settings.engine.match_refresh && hz > 0 { geniusclip_engine::matched_fps(settings.engine.fps, hz as f64) } else { settings.engine.fps };
+    let hz = m.map_or(0.0, |m| m.refresh_hz);
+    let fps = if settings.engine.match_refresh && hz > 0.0 { geniusclip_engine::matched_fps(settings.engine.fps, hz) } else { settings.engine.fps };
     let bps = geniusclip_engine::target_bitrate(&settings.engine, w, h, fps);
     let audio_bps = geniusclip_engine::audio_bitrate(&settings.engine);
     let bytes = (bps + audio_bps) as f64 / 8.0 * settings.replay_seconds as f64;
@@ -451,6 +451,19 @@ pub async fn clip_audio(app: AppHandle, path: PathBuf) -> CmdResult<ClipAudio> {
             .clip_audio(&path, titles.len(), skip, &mut progress)
             .map_err(|e| file_failed("clip audio", &path, &e, io_cause(&e)))?;
         Ok(ClipAudio { titles, mix, files, peaks })
+    })
+    .await
+    .map_err(err)?
+}
+
+/// The tracks' titles alone: `clip_audio` without preparing them for playing.
+#[tauri::command]
+pub async fn clip_tracks(app: AppHandle, path: PathBuf) -> CmdResult<ClipAudio> {
+    tauri::async_runtime::spawn_blocking(move || {
+        check_media_path(&app.state::<AppState>(), &path)?;
+        let titles = geniusclip_engine::remix::audio_tracks(&path).map_err(err)?;
+        let mix = geniusclip_engine::remix::is_mix_layout(&titles);
+        Ok(ClipAudio { titles, mix, files: Vec::new(), peaks: Vec::new() })
     })
     .await
     .map_err(err)?
@@ -864,4 +877,30 @@ pub async fn grant_perf_access() -> CmdResult<bool> {
     })?;
     crate::perf::sync();
     Ok(granted)
+}
+
+/// The video codec of a clip (the player says which Windows extension a
+/// clip it can't play needs).
+#[tauri::command]
+pub async fn media_codec(app: AppHandle, path: PathBuf) -> CmdResult<String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        check_media_path(&app.state::<AppState>(), &path)?;
+        geniusclip_engine::media::probe(&path).map(|i| i.video_codec).map_err(err)
+    })
+    .await
+    .map_err(err)?
+}
+
+/// Opens the Microsoft Store page of the free Windows extension that plays
+/// `codec` ("hevc" or "av1") in the built-in player and in Windows' own.
+#[tauri::command]
+pub fn open_codec_store(codec: String) -> CmdResult<()> {
+    let url = match codec.as_str() {
+        // "HEVC Video Extensions from Device Manufacturer": the free one.
+        // The free listing is hidden: its Store link only opens the home page.
+        "hevc" => "https://apps.microsoft.com/detail/9nmzlz57r3t7",
+        "av1" => "ms-windows-store://pdp/?ProductId=9MVZQVXJBQ9V",
+        _ => return Err("unknown codec".into()),
+    };
+    tauri_plugin_opener::open_url(url, None::<&str>).map_err(err)
 }

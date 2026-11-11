@@ -1224,10 +1224,12 @@ fn video_thread(
 
     let timer = Timer::new();
     let period = 1_000_000.0 / fps as f64;
-    // Ticks midway between the display's refreshes: the frame of the last
-    // refresh is in and the next one isn't, so timer jitter never takes a
-    // frame a refresh early or late. A frame is stamped up to a refresh
-    // before it was taken (a few ms), against the audio.
+    // Ticks start midway between the display's refreshes: the frame of the
+    // last refresh is in and the next one isn't, so timer jitter doesn't take
+    // a frame a refresh early or late. The two clocks drift apart slowly (a
+    // whole-number frame rate against, say, 143.86 Hz): a tick crosses a
+    // refresh every several seconds at worst. A frame is stamped up to a
+    // refresh before it was taken (a few ms), against the audio.
     let phase = if cfg.match_refresh { vblank_phase(t0, dup.refresh) } else { 0 };
     if phase != 0 {
         log::info!("capture ticks between the display's refreshes ({fps} fps, {phase} µs offset)");
