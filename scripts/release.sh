@@ -102,7 +102,12 @@ If Windows shows *\"Windows protected your PC\"*, click **More info → Run anyw
 # packaging/arch, on Arch) and put here.
 ARCH_PKG="target/linux/geniusclip-$VERSION-1-x86_64.pkg.tar.zst"
 LINUX=()
-[ -f "$ARCH_PKG" ] && LINUX=("$ARCH_PKG")
+if [ -f "$ARCH_PKG" ]; then
+    LINUX=("$ARCH_PKG")
+    BODY="$BODY
+
+**Linux (beta):** on Arch, \`sudo pacman -U ${ARCH_PKG##*/}\`; on NixOS, use the [flake](https://github.com/GandalfDark/geniusclip#linux)."
+fi
 gh release create "$TAG" "$OUT/GeniusClip-Setup.exe" "$OUT/$UPDATE_NAME" "$OUT/latest.json" ${LINUX[@]+"${LINUX[@]}"} \
     --repo "$REPO" --title "GeniusClip $VERSION" --notes "$BODY"
 echo "Published https://github.com/$REPO/releases/tag/$TAG"
