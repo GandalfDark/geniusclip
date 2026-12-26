@@ -2,11 +2,11 @@
 //!
 //! - X11: keys are grabbed from the X server, like RegisterHotKey on Windows.
 //! - Wayland: only the desktop may watch the keyboard. Its GlobalShortcuts
-//!   portal (KDE, GNOME, Hyprland) gets our actions with the combos from the
-//!   settings as a wish; it decides, and the user changes them in the
-//!   desktop's own settings.
-//! - Elsewhere (Sway, niri before its next release) the user binds the
-//!   commands of `cli` in the compositor's configuration.
+//!   portal (KDE, GNOME) gets our actions with the combos from the settings
+//!   as a wish; it decides, and the user changes them in the desktop's own
+//!   settings.
+//! - Elsewhere (Hyprland, Sway, niri) the user binds the commands of `cli`
+//!   in the compositor's configuration.
 
 use crate::linux::cli::{self, ACTIONS};
 use crate::state::AppState;
@@ -71,10 +71,14 @@ fn combo(app: &AppHandle, id: &str) -> String {
 }
 
 pub fn register_all(app: &AppHandle) {
-    if is_wayland() {
-        ask_desktop(app);
-    } else {
+    if !is_wayland() {
         grab(app);
+    } else if std::env::var("XDG_CURRENT_DESKTOP").is_ok_and(|d| d.contains("Hyprland")) {
+        // Its portal takes the actions, but keys only from its own
+        // configuration: a command there does the same.
+        INFO.lock().mode = Mode::Manual;
+    } else {
+        ask_desktop(app);
     }
 }
 

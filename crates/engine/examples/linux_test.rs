@@ -63,6 +63,18 @@ fn main() -> anyhow::Result<()> {
     std::thread::sleep(Duration::from_secs(4));
     engine.stop_recording()?;
     next("recording alone");
+    let peaks = std::sync::Arc::new(std::sync::Mutex::new((0f32, 0f32, 0)));
+    let p = peaks.clone();
+    engine.start_mic_monitor(move |e| match e {
+        MonitorEvent::Level { before, after } => {
+            let mut p = p.lock().unwrap();
+            *p = (p.0.max(before), after, p.2 + 1);
+        }
+        MonitorEvent::Stopped { error } => println!("microphone check ended: {error:?}"),
+    })?;
+    std::thread::sleep(Duration::from_secs(3));
+    engine.stop_mic_monitor();
+    println!("microphone check: peak before, last after, events: {:?}", peaks.lock().unwrap());
     let t = Instant::now();
     engine.shutdown();
     println!("shut down in {:.2} s; left in scratch: {:?}", t.elapsed().as_secs_f32(), std::fs::read_dir(dir.join(".scratch"))?.flatten().map(|e| e.file_name()).collect::<Vec<_>>());
