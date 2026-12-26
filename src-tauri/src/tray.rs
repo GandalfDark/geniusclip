@@ -8,7 +8,8 @@ use tauri::{AppHandle, Manager, Wry};
 pub const ID: &str = "main";
 
 fn label(text: &str, hotkey: &str) -> String {
-    if hotkey.is_empty() {
+    // GTK menus have no column for them.
+    if hotkey.is_empty() || cfg!(target_os = "linux") {
         text.to_string()
     } else {
         format!("{text}\t{hotkey}")

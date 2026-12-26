@@ -1,6 +1,9 @@
 {
   "open": "GeniusClip 열기",
   "save_clip": "클립 저장",
+  "save_short": "짧은 클립 저장",
+  "record_toggle": "녹화 시작 또는 중지",
+  "replay_toggle": "리플레이 켜기 또는 끄기",
   "replay_on": "리플레이: 켜짐",
   "replay_off": "리플레이: 꺼짐",
   "record_start": "녹화 시작",
@@ -44,6 +47,7 @@
   "ov.already-saved.sub": "마지막 클립 이후 새 장면이 없어요",
   "ov.replay-wait": "게임 대기 중",
   "ov.replay-wait.sub": "전체 화면 게임에서 시작",
+  "ov.replay-wait.linux": "게임을 실행하면 시작돼요",
   "ov.replay-paused": "리플레이 일시 정지됨",
   "ov.replay-paused.sub": "배터리로 작동 중",
   "err.buffer-empty": "아직 녹화된 내용이 없습니다",

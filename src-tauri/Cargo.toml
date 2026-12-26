@@ -20,9 +20,7 @@ geniusclip-engine = { path = "../crates/engine" }
 tauri = { version = "2", features = ["tray-icon", "protocol-asset", "image-png"] }
 tauri-plugin-opener = "2"
 tauri-plugin-dialog = "2"
-tauri-plugin-autostart = "2"
 tauri-plugin-single-instance = "2"
-tauri-plugin-updater = "2"
 tauri-plugin-process = "2"
 tauri-plugin-log = "2"
 tauri-plugin-drag = "2"
@@ -31,6 +29,17 @@ serde_json.workspace = true
 log.workspace = true
 parking_lot.workspace = true
 anyhow.workspace = true
+chrono = { version = "0.4", default-features = false, features = ["clock", "std"] }
+trash = "5"
+# Problem reports (already in the tree through the updater; deflate only).
+zip = { version = "4", default-features = false, features = ["deflate-flate2-zlib-rs"] }
+# The version Tauri already uses: a smaller async runtime.
+tokio = { version = "1", features = ["rt-multi-thread"] }
+
+[target.'cfg(windows)'.dependencies]
+# On Linux the package manager updates the app, and `linux::autostart` starts it.
+tauri-plugin-autostart = "2"
+tauri-plugin-updater = "2"
 # Plus the registry, for the Windows version and CPU name in problem reports,
 # and ETW and the local groups, for the in-game frame rate (see `fps`).
 windows = { workspace = true, features = [
@@ -44,12 +53,19 @@ windows = { workspace = true, features = [
 windows-numerics = "0.3"
 # NVML (GPU temperature), loaded only when an NVIDIA driver is present.
 libloading = "0.8"
-chrono = { version = "0.4", default-features = false, features = ["clock", "std"] }
-trash = "5"
-# Problem reports (already in the tree through the updater; deflate only).
-zip = { version = "4", default-features = false, features = ["deflate-flate2-zlib-rs"] }
-# The versions Tauri already uses: a smaller async runtime, and WebView2
-# calls (suspending the hidden in-game menu) on the webview Tauri hands out.
-tokio = { version = "1", features = ["rt-multi-thread"] }
+# The version Tauri uses: suspending the hidden in-game menu's WebView2.
 webview2-com = "0.38"
 windows-core-webview2 = { package = "windows-core", version = "0.61" }
+
+[target.'cfg(target_os = "linux")'.dependencies]
+libc = "0.2"
+# The clipboard, through the GTK Tauri already runs on.
+gtk = "0.18"
+# Global hotkeys: the desktop's portal on Wayland, the X server on X11.
+ashpd = { version = "0.14", default-features = false, features = ["tokio", "global_shortcuts"] }
+futures-util = { version = "0.3", default-features = false }
+global-hotkey = "0.7"
+# "Clip saved" and the like as the desktop's notifications, and the session's
+# lock state; both over D-Bus, like the single-instance plugin.
+notify-rust = { version = "4", default-features = false, features = ["z"] }
+zbus = { version = "5", default-features = false, features = ["tokio", "blocking-api"] }

@@ -13,5 +13,5 @@ mod gsr;
 mod pulse;
 
 pub use engine::Engine;
-pub use gsr::{list_audio_devices, list_monitors, supported_codecs, PORTAL};
+pub use gsr::{has_hw_encoder, list_audio_devices, list_monitors, supported_codecs, PORTAL};
 pub use pulse::play as play_samples;

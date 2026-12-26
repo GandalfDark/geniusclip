@@ -4,7 +4,9 @@
 use crate::settings::Settings;
 use serde::Serialize;
 use std::path::Path;
+#[cfg(windows)]
 use windows::core::HSTRING;
+#[cfg(windows)]
 use windows::Win32::Storage::FileSystem::{GetDiskFreeSpaceExW, GetVolumePathNameW};
 
 #[derive(Clone, Debug, Serialize)]
@@ -38,14 +40,38 @@ fn judge(drive: String, free: u64, total: u64, clip_mb: u64) -> DiskSpace {
     DiskSpace { drive, free_mb, total_mb: total >> 20, low_mb, low: free_mb < low_mb }
 }
 
+/// Bytes available to this user and the filesystem's size.
+#[cfg(target_os = "linux")]
+pub fn free_and_total(dir: &Path) -> std::io::Result<(u64, u64)> {
+    use std::os::unix::ffi::OsStrExt;
+    let path = std::ffi::CString::new(dir.as_os_str().as_bytes())?;
+    let mut s: libc::statvfs = unsafe { std::mem::zeroed() };
+    if unsafe { libc::statvfs(path.as_ptr(), &mut s) } != 0 {
+        return Err(std::io::Error::last_os_error());
+    }
+    Ok((s.f_bavail as u64 * s.f_frsize as u64, s.f_blocks as u64 * s.f_frsize as u64))
+}
+
+/// Where the folder's filesystem is mounted: "/", "/home".
+#[cfg(target_os = "linux")]
+fn volume_name(dir: &Path) -> String {
+    use std::os::unix::fs::MetadataExt;
+    let dir = dir.canonicalize().unwrap_or_else(|_| dir.to_path_buf());
+    let dev = |p: &Path| p.metadata().map(|m| m.dev()).ok();
+    let own = dev(&dir);
+    dir.ancestors().take_while(|p| dev(p) == own).last().unwrap_or(&dir).to_string_lossy().into_owned()
+}
+
 /// Bytes available to this user (quotas included) and the volume's size.
-fn free_and_total(dir: &Path) -> windows::core::Result<(u64, u64)> {
+#[cfg(windows)]
+pub fn free_and_total(dir: &Path) -> windows::core::Result<(u64, u64)> {
     let (mut free, mut total) = (0u64, 0u64);
     unsafe { GetDiskFreeSpaceExW(&HSTRING::from(dir), Some(&mut free), Some(&mut total), None) }?;
     Ok((free, total))
 }
 
 /// "C:" for `C:\Users\…`; the mount point for anything else.
+#[cfg(windows)]
 fn volume_name(dir: &Path) -> String {
     let mut buf = [0u16; 1024];
     let root = match unsafe { GetVolumePathNameW(&HSTRING::from(dir), &mut buf) } {

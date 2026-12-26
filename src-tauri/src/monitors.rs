@@ -52,6 +52,7 @@ pub fn invalidate() {
 }
 
 /// Changes whenever the cached list may have changed.
+#[cfg(windows)]
 pub fn generation() -> u64 {
     GENERATION.load(Ordering::SeqCst)
 }

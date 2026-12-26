@@ -1,6 +1,9 @@
 {
   "open": "Відкрити GeniusClip",
   "save_clip": "Зберегти кліп",
+  "save_short": "Зберегти короткий кліп",
+  "record_toggle": "Почати або зупинити запис",
+  "replay_toggle": "Увімкнути або вимкнути повтор",
   "replay_on": "Повтор: увімкнено",
   "replay_off": "Повтор: вимкнено",
   "record_start": "Почати запис",
@@ -44,6 +47,7 @@
   "ov.already-saved.sub": "Нових моментів поки немає",
   "ov.replay-wait": "Повтор чекає на гру",
   "ov.replay-wait.sub": "Почнеться з грою на весь екран",
+  "ov.replay-wait.linux": "Почнеться із запуском гри",
   "ov.replay-paused": "Повтор на паузі",
   "ov.replay-paused.sub": "Ноутбук працює від батареї",
   "err.buffer-empty": "Ще нічого не записано",

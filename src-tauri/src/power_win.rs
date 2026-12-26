@@ -1,0 +1,99 @@
+//! What pauses capture on Windows, heard by a hidden window: the display
+//! going off, the session lock, the power source. It also hears display
+//! changes, which drop the cached monitor list (see `monitors`).
+
+use super::{apply, set, DISPLAY_OFF, LOCKED, ON_BATTERY};
+use std::sync::atomic::Ordering;
+use windows::core::w;
+use windows::Win32::Foundation::{HANDLE, HWND, LPARAM, LRESULT, WPARAM};
+use windows::Win32::System::LibraryLoader::GetModuleHandleW;
+use windows::Win32::System::Power::{GetSystemPowerStatus, RegisterPowerSettingNotification, POWERBROADCAST_SETTING, SYSTEM_POWER_STATUS};
+use windows::Win32::System::RemoteDesktop::{WTSRegisterSessionNotification, NOTIFY_FOR_THIS_SESSION};
+use windows::Win32::System::SystemServices::{GUID_ACDC_POWER_SOURCE, GUID_CONSOLE_DISPLAY_STATE};
+use windows::Win32::UI::WindowsAndMessaging::*;
+
+const WTS_SESSION_LOCK: usize = 0x7;
+const WTS_SESSION_UNLOCK: usize = 0x8;
+
+/// Whether the PC has a battery (the setting is only shown on laptops).
+pub fn has_battery() -> bool {
+    let mut s = SYSTEM_POWER_STATUS::default();
+    // BatteryFlag 128 = no system battery, 255 = unknown.
+    unsafe { GetSystemPowerStatus(&mut s) }.is_ok() && s.BatteryFlag != 128 && s.BatteryFlag != 255
+}
+
+fn on_battery_now() -> bool {
+    let mut s = SYSTEM_POWER_STATUS::default();
+    unsafe { GetSystemPowerStatus(&mut s) }.is_ok() && s.ACLineStatus == 0
+}
+
+extern "system" fn wndproc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
+    unsafe {
+        match m {
+            WM_POWERBROADCAST if wp.0 == PBT_POWERSETTINGCHANGE as usize => {
+                let s = &*(lp.0 as *const POWERBROADCAST_SETTING);
+                if s.PowerSetting == GUID_ACDC_POWER_SOURCE {
+                    // 0 = AC, 1 = battery, 2 = short-term (UPS).
+                    let battery = s.Data[0] == 1;
+                    set(&ON_BATTERY, battery);
+                } else if s.PowerSetting == GUID_CONSOLE_DISPLAY_STATE {
+                    // 0 = off, 1 = on, 2 = dimmed.
+                    let off = s.Data[0] == 0;
+                    set(&DISPLAY_OFF, off);
+                }
+                LRESULT(1)
+            }
+            // Broadcast to every top-level window, hidden ones included, when
+            // a display is added, removed or changes mode: the cached monitor
+            // list is stale.
+            WM_DISPLAYCHANGE => {
+                crate::monitors::invalidate();
+                DefWindowProcW(h, m, wp, lp)
+            }
+            WM_WTSSESSION_CHANGE => {
+                match wp.0 {
+                    WTS_SESSION_LOCK => {
+                        LOCKED.store(true, Ordering::Relaxed);
+                        apply();
+                    }
+                    WTS_SESSION_UNLOCK => {
+                        LOCKED.store(false, Ordering::Relaxed);
+                        apply();
+                    }
+                    _ => {}
+                }
+                LRESULT(0)
+            }
+            _ => DefWindowProcW(h, m, wp, lp),
+        }
+    }
+}
+
+pub fn watch() {
+    let _ = std::thread::Builder::new().name("gc-power".into()).spawn(|| unsafe {
+        let hinst = GetModuleHandleW(None).unwrap_or_default();
+        let class = w!("GeniusClipPower");
+        let wc = WNDCLASSW { lpfnWndProc: Some(wndproc), hInstance: hinst.into(), lpszClassName: class, ..Default::default() };
+        RegisterClassW(&wc);
+        // A hidden top-level window (never shown) receives these notifications
+        // and display changes (a message-only window would miss broadcasts).
+        let Ok(hwnd) = CreateWindowExW(WINDOW_EX_STYLE(0), class, w!("GeniusClip power"), WS_POPUP, 0, 0, 0, 0, None, None, Some(hinst.into()), None) else {
+            log::warn!("power notifications unavailable");
+            return;
+        };
+        if RegisterPowerSettingNotification(HANDLE(hwnd.0), &GUID_CONSOLE_DISPLAY_STATE, DEVICE_NOTIFY_WINDOW_HANDLE).is_err() {
+            log::warn!("display state notifications unavailable");
+        }
+        ON_BATTERY.store(on_battery_now(), Ordering::Relaxed);
+        let _ = RegisterPowerSettingNotification(HANDLE(hwnd.0), &GUID_ACDC_POWER_SOURCE, DEVICE_NOTIFY_WINDOW_HANDLE);
+        apply();
+        if WTSRegisterSessionNotification(hwnd, NOTIFY_FOR_THIS_SESSION).is_err() {
+            log::warn!("session notifications unavailable");
+        }
+        let mut msg = MSG::default();
+        while GetMessageW(&mut msg, None, 0, 0).as_bool() {
+            let _ = TranslateMessage(&msg);
+            DispatchMessageW(&msg);
+        }
+    });
+}

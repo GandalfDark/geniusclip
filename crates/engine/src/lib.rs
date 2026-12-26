@@ -63,7 +63,7 @@ pub use types::{AudioDevice, EngineEvent, EngineStatus, HoldCard, MonitorEvent, 
 pub use {audio::list_devices as list_audio_devices, d3d::list_monitors, engine::Engine, venc::supported_codecs};
 
 #[cfg(target_os = "linux")]
-pub use linux::{list_audio_devices, list_monitors, play_samples, supported_codecs, Engine, PORTAL};
+pub use linux::{has_hw_encoder, list_audio_devices, list_monitors, play_samples, supported_codecs, Engine, PORTAL};
 
 pub fn ffmpeg_version() -> String {
     unsafe { std::ffi::CStr::from_ptr(ffmpeg_sys_next::av_version_info()).to_string_lossy().into_owned() }

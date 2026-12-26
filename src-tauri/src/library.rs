@@ -457,15 +457,21 @@ const NEARLY_FULL: u64 = 64 << 20;
 
 /// The volume holding `p` (or its nearest existing parent) is almost full.
 pub fn disk_nearly_full(p: &Path) -> bool {
-    use windows::Win32::Storage::FileSystem::GetDiskFreeSpaceExW;
     let Some(dir) = p.ancestors().find(|a| a.is_dir()) else { return false };
-    let mut free = 0u64;
-    let ok = unsafe { GetDiskFreeSpaceExW(&windows::core::HSTRING::from(dir), Some(&mut free), None, None) }.is_ok();
-    ok && free < NEARLY_FULL
+    crate::disk::free_and_total(dir).is_ok_and(|(free, _)| free < NEARLY_FULL)
 }
 
 /// Another program has the file open without allowing it to be renamed or
 /// deleted (a player, an editor, an upload in progress).
+#[cfg(target_os = "linux")]
+pub fn is_locked(_p: &Path) -> bool {
+    // Files in use can be renamed and deleted here.
+    false
+}
+
+/// Another program has the file open without allowing it to be renamed or
+/// deleted (a player, an editor, an upload in progress).
+#[cfg(windows)]
 pub fn is_locked(p: &Path) -> bool {
     use std::os::windows::fs::OpenOptionsExt;
     const DELETE: u32 = 0x0001_0000;
@@ -664,6 +670,7 @@ mod tests {
         let _ = std::fs::remove_dir_all(&root);
     }
 
+    #[cfg(windows)]
     #[test]
     fn locked_files_are_detected() {
         use std::os::windows::fs::OpenOptionsExt;

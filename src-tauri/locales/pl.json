@@ -1,6 +1,9 @@
 {
   "open": "Otwórz GeniusClip",
   "save_clip": "Zapisz klip",
+  "save_short": "Zapisz krótki klip",
+  "record_toggle": "Rozpocznij lub zatrzymaj nagrywanie",
+  "replay_toggle": "Włącz lub wyłącz powtórkę",
   "replay_on": "Powtórka: włączona",
   "replay_off": "Powtórka: wyłączona",
   "record_start": "Rozpocznij nagrywanie",
@@ -44,6 +47,7 @@
   "ov.already-saved.sub": "Nic nowego od ostatniego klipu",
   "ov.replay-wait": "Czeka na grę",
   "ov.replay-wait.sub": "Ruszy z grą na pełnym ekranie",
+  "ov.replay-wait.linux": "Zacznie się po uruchomieniu gry",
   "ov.replay-paused": "Powtórka wstrzymana",
   "ov.replay-paused.sub": "Laptop działa na baterii",
   "err.buffer-empty": "Nic jeszcze nie nagrano",

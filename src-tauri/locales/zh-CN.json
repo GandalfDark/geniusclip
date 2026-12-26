@@ -1,6 +1,9 @@
 {
   "open": "打开 GeniusClip",
   "save_clip": "保存片段",
+  "save_short": "保存短片段",
+  "record_toggle": "开始或停止录制",
+  "replay_toggle": "开启或关闭回放",
   "replay_on": "回放：开启",
   "replay_off": "回放：关闭",
   "record_start": "开始录制",
@@ -44,6 +47,7 @@
   "ov.already-saved.sub": "上个片段之后没有新内容",
   "ov.replay-wait": "等待游戏",
   "ov.replay-wait.sub": "游戏全屏后开始录制",
+  "ov.replay-wait.linux": "游戏运行时开始",
   "ov.replay-paused": "回放已暂停",
   "ov.replay-paused.sub": "笔记本正在使用电池",
   "err.buffer-empty": "还没有录制内容",

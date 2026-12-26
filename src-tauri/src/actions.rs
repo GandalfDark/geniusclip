@@ -12,7 +12,14 @@ use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 use tauri::{AppHandle, Manager};
 
+/// The running game: where its window is, Wayland doesn't say.
+#[cfg(target_os = "linux")]
+fn fullscreen_on_capture_monitor(_app: &AppHandle) -> Option<AppInfo> {
+    game::fullscreen_app(0, 0, 0, 0)
+}
+
 /// A fullscreen app on the monitor being recorded (the game), if any.
+#[cfg(windows)]
 fn fullscreen_on_capture_monitor(app: &AppHandle) -> Option<AppInfo> {
     let want = app.state::<AppState>().settings.read().engine.monitor.clone();
     // Cached: enumerating displays while a game runs can make it stutter.
@@ -165,6 +172,9 @@ pub fn configure_engine(app: &AppHandle) {
     let st = app.state::<AppState>();
     let (cfg, secs) = {
         let s = st.settings.read();
+        // On the clips' drive: a long recording may not fit elsewhere.
+        #[cfg(target_os = "linux")]
+        st.engine.set_scratch(s.clips_dir.join(crate::recordings::SCRATCH));
         (s.engine.clone(), s.replay_seconds)
     };
     if let Err(e) = st.engine.configure(cfg, secs) {
@@ -298,6 +308,21 @@ struct TrackKey {
     monitor: Option<String>,
 }
 
+/// Which window is in front Wayland doesn't say: the running game is looked
+/// up again every few seconds instead.
+#[cfg(target_os = "linux")]
+fn track_key(app: &AppHandle) -> TrackKey {
+    static START: std::sync::OnceLock<Instant> = std::sync::OnceLock::new();
+    TrackKey {
+        hwnd: (START.get_or_init(Instant::now).elapsed().as_secs() / 3) as isize,
+        pid: 0,
+        rect: (0, 0, 0, 0),
+        monitors: 0,
+        monitor: app.state::<AppState>().settings.read().engine.monitor.clone(),
+    }
+}
+
+#[cfg(windows)]
 fn track_key(app: &AppHandle) -> TrackKey {
     use windows::Win32::Foundation::RECT;
     use windows::Win32::UI::WindowsAndMessaging::{GetForegroundWindow, GetWindowRect, GetWindowThreadProcessId};
@@ -424,7 +449,7 @@ pub fn copy_last_clip(app: &AppHandle) {
     let s = st.settings.read().clone();
     let newest = st.library.scan(&s).into_iter().find(|e| e.kind != Kind::Screenshot);
     let Some(e) = newest else { return };
-    match crate::overlay::window().ok_or_else(|| anyhow::anyhow!("no window")).and_then(|w| crate::share::copy_files(w, &[e.path])) {
+    match crate::share::copy_files(app, &[e.path]) {
         Ok(()) => overlay::toast(app, Toast::simple("copied")),
         Err(err) => fail(app, err),
     }

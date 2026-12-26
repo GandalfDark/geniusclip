@@ -146,6 +146,19 @@ export interface Snapshot {
   whatsNew: WhatsNew | null;
   waitingForGame: boolean;
   supportedCodecs: string[] | null;
+  platform: 'windows' | 'linux';
+  /** Linux only. */
+  hotkeys?: HotkeyInfo;
+  /** Linux only: the address files are played from (see `fileUrl`). */
+  mediaBase?: string;
+}
+
+/** Who keeps the global hotkeys on Linux: the app (X11), the desktop
+ *  (Wayland's portal), or nobody, and the user binds commands by hand. */
+export interface HotkeyInfo {
+  mode: 'app' | 'desktop' | 'manual';
+  /** What the desktop has each action on, by action. */
+  desktop: Record<string, string>;
 }
 
 export interface WhatsNew {
@@ -154,7 +167,6 @@ export interface WhatsNew {
   notes: string;
 }
 
-/** Free space on the clips folder's drive. */
 /** Why a folder can't be saved to: Windows' Controlled folder access, no
  *  permission, or the folder (its drive) is gone. */
 export interface FolderTrouble {
@@ -163,6 +175,7 @@ export interface FolderTrouble {
   trouble: 'protected' | 'read-only' | 'missing';
 }
 
+/** Free space on the clips folder's drive. */
 export interface DiskSpace {
   /** "C:" */
   drive: string;

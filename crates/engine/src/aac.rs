@@ -12,7 +12,7 @@ pub const RATE: i64 = 48_000;
 pub(crate) const BLOCK: usize = 1024;
 
 pub(crate) struct AudioEncoder {
-    ctx: CodecCtx,
+    pub(crate) ctx: CodecCtx,
     frame: AvFrame,
     pkt: AvPacket,
     pub params: Arc<CodecParams>,

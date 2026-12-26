@@ -1,15 +1,20 @@
 mod actions;
 mod autoclip;
+#[cfg(windows)]
 mod fps;
+#[cfg(windows)]
 mod perf;
 mod brand;
 mod commands;
 mod disk;
+#[cfg(windows)]
 mod dpi;
 mod folders;
+#[cfg_attr(target_os = "linux", path = "linux/hotkeys.rs")]
 mod hotkeys;
 mod i18n;
 mod library;
+#[cfg(windows)]
 mod menu;
 mod monitors;
 mod overlay;
@@ -17,12 +22,18 @@ mod power;
 mod recordings;
 mod report;
 mod settings;
+#[cfg_attr(target_os = "linux", path = "linux/share.rs")]
 mod share;
 mod sound;
 mod state;
+#[cfg(windows)]
 mod stats;
 mod tray;
 mod updates;
+#[cfg(target_os = "linux")]
+mod linux;
+#[cfg(target_os = "linux")]
+use linux::{fps, menu, perf, stats};
 
 use geniusclip_engine::{Engine, EngineEvent};
 use library::Library;
@@ -71,6 +82,7 @@ pub fn show_main_at(app: &AppHandle, route: Option<&str>) {
     match res {
         Ok(w) => {
             // Created on one monitor, shown on another: keep the page sharp.
+            #[cfg(windows)]
             dpi::watch(&w);
             brand::apply(app);
             // Never keep playing the microphone back once the window is gone.
@@ -170,6 +182,17 @@ pub fn emit_settings(app: &AppHandle) {
     let _ = app.emit("settings://changed", &s);
 }
 
+#[cfg(target_os = "linux")]
+pub fn sync_autostart(_app: &AppHandle, on: bool) {
+    if cfg!(debug_assertions) {
+        return;
+    }
+    if let Err(e) = linux::autostart(on) {
+        log::warn!("autostart: {e}");
+    }
+}
+
+#[cfg(windows)]
 pub fn sync_autostart(app: &AppHandle, on: bool) {
     // Dev builds must not register the debug binary for autostart.
     if cfg!(debug_assertions) {
@@ -188,6 +211,7 @@ pub fn sync_autostart(app: &AppHandle, on: bool) {
 /// The autostart plugin writes the Run entry without quotes: with a space
 /// in the install path ("D:\My Games\…"), Windows would try "D:\My.exe"
 /// first at logon. Rewritten quoted.
+#[cfg(windows)]
 fn quote_autostart() {
     use windows::core::HSTRING;
     use windows::Win32::System::Registry::{RegSetKeyValueW, HKEY_CURRENT_USER, REG_SZ};
@@ -284,11 +308,29 @@ fn on_engine_event(app: &AppHandle, e: EngineEvent) {
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
+    #[cfg(target_os = "linux")]
+    if linux::cli::print_help() {
+        return;
+    }
     // Before anything touches the async runtime (it can only be set once).
     init_async_runtime();
-    tauri::Builder::default()
-        // Must be the first plugin: a second launch just focuses the running app.
-        .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| show_main(app)))
+    let builder = tauri::Builder::default()
+        // Must be the first plugin: a second launch just focuses the running
+        // app (on Linux it can also carry a command for it).
+        .plugin(tauri_plugin_single_instance::init(|app, args, _cwd| {
+            #[cfg(target_os = "linux")]
+            if linux::cli::handle(app, &args) {
+                return;
+            }
+            let _ = args;
+            show_main(app)
+        }));
+    // On Linux packages do these: updates, and the autostart entry differs.
+    #[cfg(windows)]
+    let builder = builder
+        .plugin(tauri_plugin_autostart::init(tauri_plugin_autostart::MacosLauncher::LaunchAgent, Some(vec!["--autostart"])))
+        .plugin(tauri_plugin_updater::Builder::new().build());
+    builder
         .plugin(
             tauri_plugin_log::Builder::new()
                 .level(log::LevelFilter::Info)
@@ -298,11 +340,15 @@ pub fn run() {
         )
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_dialog::init())
-        .plugin(tauri_plugin_autostart::init(tauri_plugin_autostart::MacosLauncher::LaunchAgent, Some(vec!["--autostart"])))
-        .plugin(tauri_plugin_updater::Builder::new().build())
         .plugin(tauri_plugin_process::init())
         .plugin(tauri_plugin_drag::init())
         .setup(|app| {
+            // A command for an app that isn't running (it would have got it).
+            #[cfg(target_os = "linux")]
+            if linux::cli::is_command() {
+                eprintln!("GeniusClip isn't running");
+                std::process::exit(1);
+            }
             let handle = app.handle().clone();
             let settings = Settings::load(&handle);
             // Off the UI thread: a sleeping or network drive takes seconds.
@@ -325,6 +371,8 @@ pub fn run() {
             log::info!("GeniusClip {} (FFmpeg {})", app.package_info().version, geniusclip_engine::ffmpeg_version());
 
             allow_media_dirs(&handle);
+            #[cfg(target_os = "linux")]
+            linux::media::start(&handle);
             overlay::create(&handle)?;
             tray::create(&handle)?;
             hotkeys::register_all(&handle);

@@ -25,7 +25,15 @@
     } finally {
       ready = true;
       // Show only after the first render (no white flash).
-      requestAnimationFrame(() => getCurrentWindow().show());
+      // A hidden window's frames never come in WebKit (Linux): a timer then.
+      let shown = false;
+      const show = () => {
+        if (shown) return;
+        shown = true;
+        getCurrentWindow().show();
+      };
+      requestAnimationFrame(show);
+      setTimeout(show, 120);
     }
   });
 </script>

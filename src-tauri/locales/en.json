@@ -1,6 +1,9 @@
 {
   "open": "Open GeniusClip",
   "save_clip": "Save clip",
+  "save_short": "Save short clip",
+  "record_toggle": "Start or stop recording",
+  "replay_toggle": "Turn replay on or off",
   "replay_on": "Replay: on",
   "replay_off": "Replay: off",
   "record_start": "Start recording",
@@ -44,6 +47,7 @@
   "ov.already-saved.sub": "Nothing new since the last clip",
   "ov.replay-wait": "Waiting for a game",
   "ov.replay-wait.sub": "Starts when a game is fullscreen",
+  "ov.replay-wait.linux": "Starts when a game runs",
   "ov.replay-paused": "Replay is paused",
   "ov.replay-paused.sub": "The laptop is on battery",
   "err.buffer-empty": "Nothing recorded yet",

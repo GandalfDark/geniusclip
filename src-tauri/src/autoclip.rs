@@ -171,6 +171,10 @@ pub fn status() -> Status {
 // Where the games are
 
 /// Every Steam library folder (the main one and those added in Steam).
+#[cfg(target_os = "linux")]
+use geniusclip_engine::game::steam_libraries;
+
+#[cfg(windows)]
 fn steam_libraries() -> Vec<PathBuf> {
     use windows::core::HSTRING;
     use windows::Win32::System::Registry::{RegGetValueW, HKEY_CURRENT_USER, RRF_RT_REG_SZ};

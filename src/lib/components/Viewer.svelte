@@ -113,7 +113,7 @@
     api
       .mediaCodec(path)
       .then((c) => {
-        if (entry.path === path) missingCodec = c === 'hevc' || c === 'av1' ? c : null;
+        if (entry.path === path) missingCodec = !app.linux && (c === 'hevc' || c === 'av1') ? c : null;
       })
       .catch(() => {});
   }

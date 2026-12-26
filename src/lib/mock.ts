@@ -242,6 +242,16 @@ export function installMock() {
             waitingForGame: new URLSearchParams(location.search).has("waiting"),
             supportedCodecs: new URLSearchParams(location.search).has("noAv1") ? ["h264", "hevc"] : ["h264", "hevc", "av1"],
             lang: navigator.language.startsWith("ru") ? "ru" : "en",
+            // ?linux, ?linux=desktop, ?linux=manual: the Linux version.
+            ...(new URLSearchParams(location.search).has("linux")
+              ? {
+                  platform: "linux",
+                  hotkeys: {
+                    mode: new URLSearchParams(location.search).get("linux") || "app",
+                    desktop: { saveClip: "Alt+F8", screenshot: "Alt+F6", toggleRecording: "Alt+F7", toggleReplay: "Alt+Shift+F8" },
+                  },
+                }
+              : { platform: "windows" }),
           };
         case "get_status":
           return status();

@@ -104,8 +104,26 @@ pub struct Snapshot {
     waiting_for_game: bool,
     /// Codecs the GPU can encode, once checked.
     supported_codecs: Option<Vec<geniusclip_engine::Codec>>,
+    /// "windows" or "linux": the UI leaves out what doesn't exist there.
+    platform: &'static str,
+    /// Who keeps the hotkeys (Linux).
+    #[cfg(target_os = "linux")]
+    hotkeys: crate::hotkeys::Info,
+    /// Where the player gets clips from (see `linux::media`).
+    #[cfg(target_os = "linux")]
+    media_base: &'static str,
 }
 
+#[cfg(target_os = "linux")]
+pub(crate) fn ram_total_mb() -> u64 {
+    let mut s: libc::sysinfo = unsafe { std::mem::zeroed() };
+    if unsafe { libc::sysinfo(&mut s) } != 0 {
+        return 0;
+    }
+    s.totalram as u64 * s.mem_unit as u64 / 1_048_576
+}
+
+#[cfg(windows)]
 pub(crate) fn ram_total_mb() -> u64 {
     use windows::Win32::System::SystemInformation::{GlobalMemoryStatusEx, MEMORYSTATUSEX};
     let mut m = MEMORYSTATUSEX { dwLength: std::mem::size_of::<MEMORYSTATUSEX>() as u32, ..Default::default() };
@@ -129,6 +147,11 @@ pub async fn get_snapshot(app: AppHandle) -> CmdResult<Snapshot> {
             audio_inputs: geniusclip_engine::list_audio_devices(true).unwrap_or_default(),
             version: app.package_info().version.to_string(),
             hotkey_errors: st.hotkey_errors.lock().clone(),
+            platform: std::env::consts::OS,
+            #[cfg(target_os = "linux")]
+            hotkeys: crate::hotkeys::info(),
+            #[cfg(target_os = "linux")]
+            media_base: crate::linux::media::base(),
             update: st.update.lock().clone(),
             whats_new: crate::updates::whats_new(&app),
             waiting_for_game: crate::power::waiting_for_game(),
@@ -343,12 +366,12 @@ pub async fn thumbnail(app: AppHandle, path: PathBuf) -> CmdResult<PathBuf> {
 /// strings FFmpeg would read as a protocol.
 fn check_media_path(st: &AppState, p: &Path) -> CmdResult<()> {
     let denied = || code::NOT_IN_LIBRARY.to_string();
-    // A drive path, nothing else: not a network (UNC) path, which opening
+    // A drive path (on Linux one from the root), nothing else: not a network (UNC) path, which opening
     // would connect to, no ".." and no ":" past the drive (a stream name).
     use std::path::{Component, Prefix};
     let plain = p.components().enumerate().all(|(i, c)| match c {
         Component::Prefix(pre) => i == 0 && matches!(pre.kind(), Prefix::Disk(_)),
-        Component::RootDir => i == 1,
+        Component::RootDir => i == if cfg!(windows) { 1 } else { 0 },
         Component::Normal(n) => !n.to_string_lossy().contains(':'),
         _ => false,
     });
@@ -705,12 +728,11 @@ pub fn close_main(app: AppHandle) {
 
 /// Puts the files on the clipboard so they can be pasted into a chat.
 #[tauri::command]
-pub fn copy_media(st: State<'_, AppState>, paths: Vec<PathBuf>) -> CmdResult<()> {
+pub fn copy_media(app: AppHandle, st: State<'_, AppState>, paths: Vec<PathBuf>) -> CmdResult<()> {
     for p in &paths {
         check_media_path(&st, p)?;
     }
-    let owner = crate::overlay::window().ok_or("no window")?;
-    crate::share::copy_files(owner, &paths).map_err(err)
+    crate::share::copy_files(&app, &paths).map_err(err)
 }
 
 /// Hides the in-game menu (after its closing animation) and gives the game focus back.

@@ -101,7 +101,7 @@
     { id: 'clock', key: 'perf.clock' },
   ] as const;
 
-  const sections = [
+  const allSections = [
     { id: 'capture', key: 'set.capture' },
     { id: 'audio', key: 'set.audio' },
     { id: 'hotkeys', key: 'set.hotkeys' },
@@ -112,6 +112,8 @@
     { id: 'appearance', key: 'set.appearance' },
     { id: 'system', key: 'set.system' },
   ] as const;
+  // Stats over the game need a window over it, which Wayland doesn't allow.
+  const sections = allSections.filter((x) => !(app.linux && x.id === 'perf'));
 
   $effect(() => {
     const e = s.engine;
@@ -264,7 +266,8 @@
   const MAX_DISK = 3600;
   const minutes = (sec: number) => `${Math.floor(sec / 60)}:${String(sec % 60).padStart(2, '0')}`;
   const memLabel = (mb: number) => bytes(mb * 1048576, app.lang);
-  const hkRows: { key: keyof Hotkeys; label: 'hk.saveClip' | 'hk.toggleReplay' | 'hk.screenshot' | 'hk.toggleRecording' | 'hk.saveShort' | 'hk.toggleMenu' | 'hk.togglePerf' }[] = [
+  type HkRow = { key: keyof Hotkeys; label: 'hk.saveClip' | 'hk.toggleReplay' | 'hk.screenshot' | 'hk.toggleRecording' | 'hk.saveShort' | 'hk.toggleMenu' | 'hk.togglePerf' };
+  const allHkRows: HkRow[] = [
     { key: 'saveClip', label: 'hk.saveClip' },
     { key: 'saveShort', label: 'hk.saveShort' },
     { key: 'toggleReplay', label: 'hk.toggleReplay' },
@@ -273,6 +276,23 @@
     { key: 'toggleMenu', label: 'hk.toggleMenu' },
     { key: 'togglePerf', label: 'hk.togglePerf' },
   ];
+  const hkRows = allHkRows.filter((r) => !(app.linux && (r.key === 'toggleMenu' || r.key === 'togglePerf')));
+  // Linux: the desktop may keep the hotkeys, or the user binds commands.
+  const hkMode = $derived(snap.hotkeys?.mode ?? 'app');
+  const hkCommands: Partial<Record<keyof Hotkeys, string>> = {
+    saveClip: 'geniusclip save-clip',
+    saveShort: 'geniusclip save-short',
+    toggleReplay: 'geniusclip toggle-replay',
+    screenshot: 'geniusclip screenshot',
+    toggleRecording: 'geniusclip toggle-recording',
+  };
+  let copiedCommand = $state<string | null>(null);
+  function copyCommand(c: string) {
+    navigator.clipboard.writeText(c).then(() => {
+      copiedCommand = c;
+      setTimeout(() => (copiedCommand = null), 1500);
+    });
+  }
   const shortOptions = [10, 15, 30, 60];
 </script>
 
@@ -339,9 +359,11 @@
         <Row label={app.t('set.fps')}>
           <Segmented mono value={s.engine.fps} onchange={(v) => app.change((x) => (x.engine.fps = v))} options={[30, 60, 120, 144].map((f) => ({ value: f, label: String(f) }))} />
         </Row>
-        <Row label={app.t('set.matchRefresh')} hint={refreshHint}>
-          <Switch checked={s.engine.matchRefresh !== false} onchange={(v) => app.change((x) => (x.engine.matchRefresh = v))} />
-        </Row>
+        {#if !app.linux}
+          <Row label={app.t('set.matchRefresh')} hint={refreshHint}>
+            <Switch checked={s.engine.matchRefresh !== false} onchange={(v) => app.change((x) => (x.engine.matchRefresh = v))} />
+          </Row>
+        {/if}
         <Row
           label={app.t('set.codec')}
           hint={app.status?.codecFallback ? app.t('set.codecFallback', { codec: codecName(app.status.codecFallback) }) : app.t('set.codecHint')}
@@ -356,7 +378,7 @@
             })}
           />
         </Row>
-        {#if (s.engine.codec === 'hevc' || s.engine.codec === 'av1') && app.codecPlayback && !app.codecPlayback[s.engine.codec]}
+        {#if !app.linux && (s.engine.codec === 'hevc' || s.engine.codec === 'av1') && app.codecPlayback && !app.codecPlayback[s.engine.codec]}
           {@const codec = s.engine.codec}
           <div class="memwarn">
             <Icon name="alert" size={16} />
@@ -369,7 +391,7 @@
             <Select
               width="300px"
               value={s.engine.monitor ?? current?.id ?? ''}
-              options={snap.monitors.map((m) => ({ value: m.id, label: `${m.name} · ${m.width}×${m.height}${m.primary ? ` · ${app.t('set.primary')}` : ''}` }))}
+              options={snap.monitors.map((m) => ({ value: m.id, label: m.id === 'portal' ? app.t('linux.portal') : `${m.name} · ${m.width}×${m.height}${m.primary ? ` · ${app.t('set.primary')}` : ''}` }))}
               onchange={(v) => app.change((x) => (x.engine.monitor = v))}
             />
           </Row>
@@ -470,11 +492,21 @@
     <section id="hotkeys" in:rise|global={{ delay: cascade(2) }}>
       <h2>{app.t('set.hotkeys')}</h2>
       <div class="panel body">
+        {#if hkMode !== 'app'}
+          <p class="restart-note"><Icon name="info" size={14} />{app.t(hkMode === 'desktop' ? 'linux.hkDesktop' : 'linux.hkManual')}</p>
+        {/if}
         {#each hkRows as r}
           <Row
             label={app.t(r.label)}
-            hint={app.hotkeyErrors.includes(r.key) ? app.t('home.hotkeyConflict') : r.key === 'saveShort' && !s.hotkeys.saveShort ? app.t('hk.saveShortHint') : ''}
+            hint={app.hotkeyErrors.includes(r.key) ? app.t('home.hotkeyConflict') : hkMode === 'app' && r.key === 'saveShort' && !s.hotkeys.saveShort ? app.t('hk.saveShortHint') : ''}
           >
+            {#if hkMode === 'desktop'}
+              <span class="mono hkset">{app.accel(r.key) || app.t('hk.none')}</span>
+            {:else if hkMode === 'manual'}
+              {@const command = hkCommands[r.key] ?? ''}
+              <span class="mono hkset">{command}</span>
+              <button class="btn sm" onclick={() => copyCommand(command)}>{app.t(copiedCommand === command ? 'auto.copied' : 'auto.copy')}</button>
+            {:else}
             <HotkeyInput
               value={s.hotkeys[r.key]}
               conflict={app.hotkeyErrors.includes(r.key)}
@@ -484,8 +516,9 @@
               }}
               onchange={(v) => app.change((x) => (x.hotkeys[r.key] = v), 0)}
             />
+            {/if}
           </Row>
-          {#if r.key === 'saveShort' && s.hotkeys.saveShort}
+          {#if r.key === 'saveShort' && (s.hotkeys.saveShort || hkMode !== 'app')}
             <Row label={app.t('set.shortLength')}>
               <Segmented
                 mono
@@ -561,8 +594,9 @@
           <Switch checked={s.overlay.enabled} onchange={(v) => app.change((x) => (x.overlay.enabled = v))} />
         </Row>
         {#if s.overlay.enabled}
-          <Row label={app.t('set.corner')}>
-            <div class="corners">
+          <Row label={app.t(app.linux ? 'set.preview' : 'set.corner')}>
+            <!-- On Linux the desktop shows them, where it shows all others. -->
+            <div class="corners" hidden={app.linux}>
               {#each ['top-left', 'top-right', 'bottom-left', 'bottom-right'] as const as c}
                 <button class="corner {c}" class:active={s.overlay.corner === c} aria-label={app.t(`set.corner.${c}`)} onclick={() => app.change((x) => (x.overlay.corner = c), 0)}>
                   <span></span>
@@ -578,6 +612,7 @@
       </div>
     </section>
 
+    {#if !app.linux}
     <section id="perf" in:rise|global={{ delay: cascade(4) }}>
       <h2>{app.t('set.perf')}</h2>
       <div class="panel body">
@@ -627,6 +662,7 @@
         {/if}
       </div>
     </section>
+    {/if}
 
     <section id="appearance" in:rise|global={{ delay: cascade(5) }}>
       <h2>{app.t('set.appearance')}</h2>
@@ -661,9 +697,12 @@
         <Row label={app.t('set.autostart')}>
           <Switch checked={s.autostart} onchange={(v) => app.change((x) => (x.autostart = v))} />
         </Row>
-        <Row label={app.t('set.autoUpdate')}>
-          <Switch checked={s.autoUpdate} onchange={(v) => app.change((x) => (x.autoUpdate = v))} />
-        </Row>
+        <!-- On Linux the package manager updates the app. -->
+        {#if !app.linux}
+          <Row label={app.t('set.autoUpdate')}>
+            <Switch checked={s.autoUpdate} onchange={(v) => app.change((x) => (x.autoUpdate = v))} />
+          </Row>
+        {/if}
         <Row label={app.t('set.report')} hint={app.t('set.reportHint')}>
           <!-- Both labels share one cell, so the button keeps its width. -->
           <button class="btn sm report" class:busy={reporting} disabled={reporting} aria-busy={reporting} onclick={makeReport}>
@@ -679,7 +718,7 @@
           {#if app.update}
             <span class="upd">{app.t('home.update', { v: app.update.version })}</span>
             <button class="btn primary sm" disabled={updating} onclick={installUpdate}>{app.t('home.updateBtn')}</button>
-          {:else}
+          {:else if !app.linux}
             <button class="btn sm" disabled={checking} onclick={checkUpdate}>{app.t('set.checkUpdate')}</button>
           {/if}
         </div>
@@ -879,6 +918,14 @@
     border-top: 1px solid var(--line);
     font-size: 11.5px;
     color: var(--text-2);
+  }
+  .hkset {
+    font-size: 12.5px;
+    color: var(--text-2);
+    user-select: text;
+  }
+  .corners[hidden] {
+    display: none;
   }
   .corners {
     display: flex;

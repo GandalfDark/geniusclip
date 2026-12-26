@@ -92,8 +92,9 @@
   let onb = $derived(s.onboarding);
   let steps = $derived([
     { title: 'onb.replay', done: on, accel: null },
-    { title: 'onb.save', done: !!onb?.clipSaved, accel: s.hotkeys.saveClip },
-    { title: 'onb.menu', done: !!onb?.menuOpened, accel: s.hotkeys.toggleMenu },
+    { title: 'onb.save', done: !!onb?.clipSaved, accel: app.accel('saveClip') },
+    // The in-game menu exists on Windows only.
+    ...(app.linux ? [] : [{ title: 'onb.menu' as const, done: !!onb?.menuOpened, accel: app.accel('toggleMenu') }]),
   ] satisfies { title: TKey; done: boolean; accel: string | null }[]);
   let doneCount = $derived(steps.filter((x) => x.done).length);
   let allDone = $derived(doneCount === steps.length);
@@ -166,19 +167,19 @@
             {#if justSaved}
               <Icon name="check" size={17} stroke={2.2} />{app.t('home.saved')}
             {:else}
-              <Icon name="clapper" size={17} stroke={1.9} />{app.t('home.saveClip')}{#if s.hotkeys.saveClip}<Keys variant="chip" accel={s.hotkeys.saveClip} />{/if}
+              <Icon name="clapper" size={17} stroke={1.9} />{app.t('home.saveClip')}{#if app.accel('saveClip')}<Keys variant="chip" accel={app.accel('saveClip')} />{/if}
             {/if}
           </span>
         {/key}
       </button>
       <button class="btn big" onclick={() => api.screenshot()}>
-        <Icon name="shot" size={17} />{app.t('home.screenshot')}{#if s.hotkeys.screenshot}<Keys variant="chip" accel={s.hotkeys.screenshot} />{/if}
+        <Icon name="shot" size={17} />{app.t('home.screenshot')}{#if app.accel('screenshot')}<Keys variant="chip" accel={app.accel('screenshot')} />{/if}
       </button>
       <button class="btn big" class:recording={st?.recording} onclick={() => api.toggleRecording()}>
         {#if st?.recording}
           <Icon name="stop" size={17} />{app.t('home.stopRecord')}<span class="mono rec-time">{duration(st.recordingSeconds)}</span>
         {:else}
-          <Icon name="record" size={17} />{app.t('home.record')}{#if s.hotkeys.toggleRecording}<Keys variant="chip" accel={s.hotkeys.toggleRecording} />{/if}
+          <Icon name="record" size={17} />{app.t('home.record')}{#if app.accel('toggleRecording')}<Keys variant="chip" accel={app.accel('toggleRecording')} />{/if}
         {/if}
       </button>
       <span class="grow"></span>
@@ -257,7 +258,7 @@
       <div class="onb-head">
         {#key allDone}
           <h2 id="onb-title" in:rise={{ y: 4, duration: 260 }}>
-            {#if allDone}<Icon name="check" size={16} stroke={2.2} />{app.t('onb.done')}{:else}{app.t('onb.title', { n: doneCount })}{/if}
+            {#if allDone}<Icon name="check" size={16} stroke={2.2} />{app.t('onb.done')}{:else}{app.t('onb.title', { n: doneCount, total: steps.length })}{/if}
           </h2>
         {/key}
         <span class="grow"></span>
@@ -305,8 +306,8 @@
       </div>
     {:else if app.mediaLoaded}
       <p class="muted empty">
-        {s.hotkeys.saveClip
-          ? app.t('home.empty', { key: hotkeyParts(s.hotkeys.saveClip).join(' + '), min: Math.round(s.replaySeconds / 60) })
+        {app.accel('saveClip')
+          ? app.t('home.empty', { key: hotkeyParts(app.accel('saveClip')).join(' + '), min: Math.round(s.replaySeconds / 60) })
           : app.t('home.emptyNoKey', { min: Math.round(s.replaySeconds / 60) })}
       </p>
     {/if}

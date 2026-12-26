@@ -82,7 +82,9 @@ impl Default for PerfOverlay {
 
 impl Default for OverlaySettings {
     fn default() -> Self {
-        OverlaySettings { enabled: true, corner: "top-right".into(), sound: false }
+        // On Linux notifications can stay hidden behind a fullscreen game:
+        // the sound says that the clip is saved.
+        OverlaySettings { enabled: true, corner: "top-right".into(), sound: cfg!(target_os = "linux") }
     }
 }
 
@@ -308,11 +310,13 @@ impl Settings {
 
     fn fill_defaults(&mut self, app: &AppHandle) {
         let p = app.path();
+        // A Linux desktop may have no such folders set up.
+        let at_home = |name| p.home_dir().unwrap_or_else(|_| PathBuf::from(".")).join(name);
         if self.clips_dir.as_os_str().is_empty() {
-            self.clips_dir = p.video_dir().unwrap_or_else(|_| PathBuf::from(".")).join("GeniusClip");
+            self.clips_dir = p.video_dir().unwrap_or_else(|_| at_home("Videos")).join("GeniusClip");
         }
         if self.screenshots_dir.as_os_str().is_empty() {
-            self.screenshots_dir = p.picture_dir().unwrap_or_else(|_| PathBuf::from(".")).join("GeniusClip");
+            self.screenshots_dir = p.picture_dir().unwrap_or_else(|_| at_home("Pictures")).join("GeniusClip");
         }
         self.replay_seconds = self.replay_seconds.clamp(10, 3600);
         self.short_seconds = self.short_seconds.clamp(5, 600);
@@ -387,6 +391,7 @@ fn ran_before(app: &AppHandle, s: &Settings) -> bool {
 }
 
 // PCI vendor ids (as in `MonitorInfo::vendor_id`).
+#[cfg_attr(not(windows), allow(dead_code))]
 const VENDOR_NVIDIA: u32 = 0x10DE;
 const VENDOR_AMD: u32 = 0x1002;
 const VENDOR_INTEL: u32 = 0x8086;
@@ -409,7 +414,7 @@ impl Hardware {
     /// integrated Intel graphics (Media Foundation only), an AMD APU or
     /// entry card with under 2 GB of its own memory, or no NVENC/AMF.
     fn weak_gpu(&self) -> bool {
-        self.vendor_id == VENDOR_INTEL || (self.vendor_id == VENDOR_AMD && self.vram_mb.is_some_and(|v| v < 2048)) || !self.hw_encoder
+        (cfg!(windows) && self.vendor_id == VENDOR_INTEL) || (self.vendor_id == VENDOR_AMD && self.vram_mb.is_some_and(|v| v < 2048)) || !self.hw_encoder
     }
 
     /// Sets the first-start defaults; returns whether the GPU counts as weak.
@@ -435,7 +440,19 @@ impl Hardware {
     }
 }
 
+#[cfg(target_os = "linux")]
+fn dedicated_vram_mb(_adapter: &str, _vendor_id: u32) -> Option<u64> {
+    None
+}
+
+/// The recorder found one: without it the CPU would encode.
+#[cfg(target_os = "linux")]
+fn has_hw_encoder(_vendor_id: u32) -> bool {
+    geniusclip_engine::has_hw_encoder()
+}
+
 /// Dedicated memory of the adapter driving the capture monitor.
+#[cfg(windows)]
 fn dedicated_vram_mb(adapter: &str, vendor_id: u32) -> Option<u64> {
     use windows::Win32::Graphics::Dxgi::{CreateDXGIFactory1, IDXGIFactory1};
     let factory = unsafe { CreateDXGIFactory1::<IDXGIFactory1>() }.ok()?;
@@ -451,6 +468,7 @@ fn dedicated_vram_mb(adapter: &str, vendor_id: u32) -> Option<u64> {
 
 /// The vendor's encoder runtime that FFmpeg loads (the engine tries NVENC
 /// on NVIDIA, AMF on AMD, else Media Foundation), installed with the driver.
+#[cfg(windows)]
 fn has_hw_encoder(vendor_id: u32) -> bool {
     use windows::Win32::System::SystemInformation::GetSystemDirectoryW;
     let dll = match vendor_id {

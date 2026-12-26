@@ -1,6 +1,9 @@
 {
   "open": "GeniusClip'i aç",
   "save_clip": "Klibi kaydet",
+  "save_short": "Kısa klip kaydet",
+  "record_toggle": "Kaydı başlat veya durdur",
+  "replay_toggle": "Tekrarı aç veya kapat",
   "replay_on": "Anlık tekrar: açık",
   "replay_off": "Anlık tekrar: kapalı",
   "record_start": "Kaydı başlat",
@@ -44,6 +47,7 @@
   "ov.already-saved.sub": "Son klipten beri yeni bir şey yok",
   "ov.replay-wait": "Oyun bekleniyor",
   "ov.replay-wait.sub": "Oyun tam ekran olunca başlar",
+  "ov.replay-wait.linux": "Bir oyun çalışınca başlar",
   "ov.replay-paused": "Anlık tekrar duraklatıldı",
   "ov.replay-paused.sub": "Dizüstü pille çalışıyor",
   "err.buffer-empty": "Henüz kayıt yok",

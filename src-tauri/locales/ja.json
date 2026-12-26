@@ -1,6 +1,9 @@
 {
   "open": "GeniusClip を開く",
   "save_clip": "クリップを保存",
+  "save_short": "短いクリップを保存",
+  "record_toggle": "録画の開始 / 停止",
+  "replay_toggle": "リプレイのオン / オフ",
   "replay_on": "リプレイ：オン",
   "replay_off": "リプレイ：オフ",
   "record_start": "録画を開始",
@@ -44,6 +47,7 @@
   "ov.already-saved.sub": "前回のクリップ以降、新しい場面はありません",
   "ov.replay-wait": "ゲームを待機中",
   "ov.replay-wait.sub": "全画面ゲームで開始します",
+  "ov.replay-wait.linux": "ゲームを起動すると始まります",
   "ov.replay-paused": "リプレイ一時停止中",
   "ov.replay-paused.sub": "バッテリー駆動中です",
   "err.buffer-empty": "まだ何も録画されていません",

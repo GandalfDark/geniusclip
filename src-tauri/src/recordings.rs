@@ -10,11 +10,14 @@
 use crate::state::AppState;
 use geniusclip_engine::finalize;
 use std::fs::{File, OpenOptions};
+#[cfg(windows)]
 use std::os::windows::fs::{MetadataExt, OpenOptionsExt};
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 use tauri::{AppHandle, Manager};
+#[cfg(windows)]
 use windows::Win32::Storage::FileSystem::{FILE_ATTRIBUTE_OFFLINE, FILE_ATTRIBUTE_RECALL_ON_DATA_ACCESS, FILE_SHARE_DELETE, FILE_SHARE_READ};
+#[cfg(windows)]
 use windows::Win32::System::Threading::{GetCurrentThread, SetThreadPriority, THREAD_MODE_BACKGROUND_BEGIN};
 
 /// Finishes the clips folder's fragmented recordings, once, a little after startup.
@@ -23,10 +26,13 @@ pub fn spawn(app: AppHandle) {
         // Startup (capture, the window, the first listing) goes first.
         std::thread::sleep(Duration::from_secs(15));
         // Low CPU and disk priority: a game may be loading from the same disk.
+        #[cfg(windows)]
         unsafe {
             let _ = SetThreadPriority(GetCurrentThread(), THREAD_MODE_BACKGROUND_BEGIN);
         }
         let dir = app.state::<AppState>().settings.read().clips_dir.clone();
+        #[cfg(target_os = "linux")]
+        recover_scratch(&app, &dir);
         for path in candidates(&dir) {
             if is_recording(&path) {
                 repair(&app, &path);
@@ -58,10 +64,15 @@ fn candidates(root: &Path) -> Vec<PathBuf> {
                 continue;
             }
             // Only in the cloud (OneDrive): reading would download it.
-            let cloud = FILE_ATTRIBUTE_OFFLINE.0 | FILE_ATTRIBUTE_RECALL_ON_DATA_ACCESS.0;
-            if e.metadata().is_ok_and(|m| m.file_attributes() & cloud == 0) {
-                out.push(e.path());
+            #[cfg(windows)]
+            {
+                let cloud = FILE_ATTRIBUTE_OFFLINE.0 | FILE_ATTRIBUTE_RECALL_ON_DATA_ACCESS.0;
+                if e.metadata().is_ok_and(|m| m.file_attributes() & cloud == 0) {
+                    out.push(e.path());
+                }
             }
+            #[cfg(target_os = "linux")]
+            out.push(e.path());
         }
     }
     out
@@ -86,11 +97,53 @@ fn has_timestamp(name: &str) -> bool {
     })
 }
 
+/// Nobody is writing the file.
+#[cfg(windows)]
+fn unused(path: &Path) -> bool {
+    OpenOptions::new().read(true).write(true).share_mode(0).open(path).is_ok()
+}
+
+/// Nobody is writing the file: Linux doesn't say, but a clip on its way to
+/// the disk grows all the time.
+#[cfg(target_os = "linux")]
+fn unused(path: &Path) -> bool {
+    path.metadata().and_then(|m| m.modified()).is_ok_and(|t| t.elapsed().is_ok_and(|age| age > Duration::from_secs(60)))
+}
+
+/// Where the recorder writes before a clip is finished, in the clips folder.
+#[cfg(target_os = "linux")]
+pub const SCRATCH: &str = ".geniusclip";
+
+/// What the last run left there after a crash or a power cut: recordings
+/// move into the gallery, unfinished clips go.
+#[cfg(target_os = "linux")]
+fn recover_scratch(app: &AppHandle, clips: &Path) {
+    let Ok(rd) = std::fs::read_dir(clips.join(SCRATCH)) else { return };
+    for path in rd.flatten().map(|e| e.path()).filter(|p| unused(p)) {
+        let name = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+        let playable = name.starts_with("Video_") && geniusclip_engine::media::probe(&path).is_ok_and(|i| i.duration > 0.5);
+        if !playable {
+            let _ = std::fs::remove_file(&path);
+            continue;
+        }
+        let at: chrono::DateTime<chrono::Local> = path.metadata().and_then(|m| m.modified()).map(Into::into).unwrap_or_else(|_| chrono::Local::now());
+        let dst = free_name(&clips.join(format!("GeniusClip {} REC.mp4", at.format("%Y-%m-%d %H-%M-%S"))));
+        match std::fs::rename(&path, &dst) {
+            Ok(()) => {
+                log::info!("recovered recording {}", dst.display());
+                crate::emit_library_changed(app, &dst, None, false);
+            }
+            Err(e) => log::warn!("recover {name}: {e}"),
+        }
+    }
+}
+
 /// A clip's `.part` left by a crash: without its index it can't play, and
 /// it goes to the Recycle Bin. One being written right now is open and skipped.
 fn drop_orphan(path: &Path) {
-    let Ok(f) = OpenOptions::new().read(true).write(true).share_mode(0).open(path) else { return };
-    drop(f);
+    if !unused(path) {
+        return;
+    }
     match trash::delete(path) {
         Ok(()) => log::info!("removed unfinished clip {}", path.display()),
         Err(e) => log::warn!("unfinished clip {}: {e}", path.display()),
@@ -105,8 +158,11 @@ fn repair(app: &AppHandle, path: &Path) {
     }
     // Others may read, rename or delete it meanwhile, nobody may write it:
     // a recording in progress (its writer has it open) is skipped.
-    let share = FILE_SHARE_READ.0 | FILE_SHARE_DELETE.0;
-    let Ok(mut f) = OpenOptions::new().read(true).write(true).share_mode(share).open(path) else { return };
+    #[cfg(windows)]
+    let opened = OpenOptions::new().read(true).write(true).share_mode(FILE_SHARE_READ.0 | FILE_SHARE_DELETE.0).open(path);
+    #[cfg(target_os = "linux")]
+    let opened = if unused(path) { OpenOptions::new().read(true).write(true).open(path) } else { return };
+    let Ok(mut f) = opened else { return };
     let name = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
     let modified = f.metadata().and_then(|m| m.modified()).ok();
     let started = Instant::now();

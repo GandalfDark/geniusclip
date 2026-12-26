@@ -4,7 +4,7 @@
 use crate::aac::TrackMix;
 use crate::config::{output_size, target_bitrate, Codec, EngineConfig};
 use crate::types::{AudioDevice, MonitorInfo};
-use anyhow::{anyhow, bail, Context, Result};
+use anyhow::{bail, Context, Result};
 use serde_json::{json, Value};
 use std::io::{BufRead, BufReader, Read, Write};
 use std::os::unix::net::UnixStream;
@@ -28,20 +28,32 @@ pub fn command() -> Command {
     c
 }
 
-/// Runs a query and returns what it prints. Bounded: a hung graphics driver
-/// must not hang the app.
+/// Runs a query and returns what it prints; an error when that is only a
+/// complaint. Bounded: a hung graphics driver must not hang the app.
 fn query(args: &[&str]) -> Result<String> {
-    let mut child = command().args(args).stdout(Stdio::piped()).stderr(Stdio::null()).spawn().context("gpu-screen-recorder isn't installed")?;
-    let mut stdout = child.stdout.take().ok_or_else(|| anyhow!("no output"))?;
-    let reader = std::thread::spawn(move || {
-        let mut s = String::new();
-        let _ = stdout.read_to_string(&mut s);
-        s
-    });
+    let mut child = command().args(args).stdout(Stdio::piped()).stderr(Stdio::piped()).spawn().context("gpu-screen-recorder isn't installed")?;
+    let read = |out: Option<Box<dyn Read + Send>>| {
+        std::thread::spawn(move || {
+            let mut s = Vec::new();
+            if let Some(mut out) = out {
+                let _ = out.read_to_end(&mut s);
+            }
+            String::from_utf8_lossy(&s).into_owned()
+        })
+    };
+    let out = read(child.stdout.take().map(|o| Box::new(o) as _));
+    let err = read(child.stderr.take().map(|o| Box::new(o) as _));
     let until = Instant::now() + Duration::from_secs(15);
     loop {
         if child.try_wait()?.is_some() {
-            return Ok(reader.join().unwrap_or_default());
+            let out = out.join().unwrap_or_default();
+            if out.trim().is_empty() {
+                let err = err.join().unwrap_or_default();
+                if let Some(why) = err.lines().find_map(|l| l.split_once("gsr error:")) {
+                    bail!("capture isn't possible: {}", why.1.trim());
+                }
+            }
+            return Ok(out);
         }
         if Instant::now() > until {
             let _ = child.kill();
@@ -230,6 +242,11 @@ pub fn supported_codecs(_monitor: Option<&str>) -> Result<Vec<Codec>> {
         codecs.insert(0, Codec::H264);
     }
     Ok(codecs)
+}
+
+/// The GPU encodes H.264; else the CPU has to.
+pub fn has_hw_encoder() -> bool {
+    info().is_ok_and(|i| i.encodes(Codec::H264))
 }
 
 /// What to capture for the setting: a monitor's name, "screen" (the first

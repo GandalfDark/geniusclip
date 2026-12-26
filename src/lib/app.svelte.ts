@@ -1,8 +1,8 @@
 import { listen } from '@tauri-apps/api/event';
-import { api } from './api';
+import { api, setMediaBase } from './api';
 import { applyAccent } from './accents';
 import { isKey, isLang, matchLang, translate, type Lang, type TKey } from './i18n';
-import type { EngineEvent, EngineStatus, MediaEntry, Settings, Snapshot, UpdateInfo } from './types';
+import type { EngineEvent, EngineStatus, HotkeyInfo, MediaEntry, Settings, Snapshot, UpdateInfo } from './types';
 
 export interface Notice {
   id: number;
@@ -25,6 +25,16 @@ function upsert(list: MediaEntry[], path: string, entry: MediaEntry | null): Med
   return out;
 }
 
+/** Texts that name Windows or what only it has, and what Linux says instead. */
+const ON_LINUX: Partial<Record<TKey, TKey>> = {
+  'set.default': 'linux.default',
+  'set.autostart': 'linux.autostart',
+  'set.voiceSeparateDevice': 'linux.voiceDevice',
+  'set.overlayHint': 'linux.overlayHint',
+  'home.waitGameHint': 'linux.waitGameHint',
+  'player.openExternal': 'player.openOther',
+};
+
 class AppStore {
   snapshot = $state<Snapshot | null>(null);
   status = $state<EngineStatus | null>(null);
@@ -35,10 +45,10 @@ class AppStore {
   #listedAt = 0;
   /** "Only in games" holds capture until a game shows up. */
   waitingForGame = $state(false);
-  /** Codecs the GPU can encode (null until checked). */
   /** Whether this PC's built-in player can play HEVC / AV1 clips (Windows
    *  extensions); null until checked. */
   codecPlayback = $state<{ hevc: boolean; av1: boolean } | null>(null);
+  /** Codecs the GPU can encode (null until checked). */
   supportedCodecs = $state<string[] | null>(null);
   notices = $state<Notice[]>([]);
   savedPulse = $state(0);
@@ -77,7 +87,19 @@ class AppStore {
     return isLang(l) ? l : this.#systemLang;
   }
 
-  t = (key: TKey, vars?: Record<string, string | number>) => translate(this.lang, key, vars);
+  get linux(): boolean {
+    return this.snapshot?.platform === 'linux';
+  }
+
+  t = (key: TKey, vars?: Record<string, string | number>) => translate(this.lang, (this.linux && ON_LINUX[key]) || key, vars);
+
+  /** The combo an action really answers to, for showing next to buttons:
+   *  on Wayland the desktop decides, or the user's own binding we don't know. */
+  accel(key: keyof Settings['hotkeys']): string {
+    const info = this.snapshot?.hotkeys;
+    if (!info || info.mode === 'app') return this.settings?.hotkeys[key] ?? '';
+    return info.mode === 'desktop' ? (info.desktop[key] ?? '') : '';
+  }
 
   async init() {
     // Dropping a file on a window would open it in place of the app.
@@ -90,7 +112,11 @@ class AppStore {
       this.waitingForGame = e.payload;
     });
     await listen<string[]>('codecs://supported', (e) => (this.supportedCodecs = e.payload));
+    await listen<HotkeyInfo>('hotkeys://info', (e) => {
+      if (this.snapshot) this.snapshot.hotkeys = e.payload;
+    });
     const snap = await api.snapshot();
+    setMediaBase(snap.mediaBase);
     this.#systemLang = isLang(snap.lang) ? snap.lang : matchLang(navigator.language);
     this.snapshot = snap;
     this.status = snap.status;

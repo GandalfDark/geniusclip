@@ -6,7 +6,7 @@ use std::os::windows::ffi::OsStrExt;
 use std::path::PathBuf;
 use std::time::Duration;
 use windows::core::w;
-use windows::Win32::Foundation::{HANDLE, HWND, POINT};
+use windows::Win32::Foundation::{HANDLE, POINT};
 use windows::Win32::System::DataExchange::{CloseClipboard, EmptyClipboard, OpenClipboard, RegisterClipboardFormatW, SetClipboardData};
 use windows::Win32::System::Memory::{GlobalAlloc, GlobalLock, GlobalUnlock, GMEM_MOVEABLE};
 use windows::Win32::System::Ole::{CF_HDROP, DROPEFFECT_COPY};
@@ -25,9 +25,10 @@ unsafe fn global(bytes: &[u8]) -> Result<HANDLE> {
 }
 
 /// Copies files to the clipboard (CF_HDROP + "Preferred DropEffect: copy").
-/// `owner` must be a window of this process: with a NULL owner Windows
-/// rejects SetClipboardData after EmptyClipboard.
-pub fn copy_files(owner: HWND, paths: &[PathBuf]) -> Result<()> {
+pub fn copy_files(_app: &tauri::AppHandle, paths: &[PathBuf]) -> Result<()> {
+    // A window of this process: with a NULL owner Windows rejects
+    // SetClipboardData after EmptyClipboard.
+    let owner = crate::overlay::window().ok_or_else(|| anyhow!("no window"))?;
     if paths.is_empty() {
         return Err(anyhow!("nothing to copy"));
     }

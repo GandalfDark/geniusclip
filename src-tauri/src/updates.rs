@@ -4,8 +4,13 @@
 use crate::state::AppState;
 use serde::{Deserialize, Serialize};
 use std::path::PathBuf;
-use std::time::{Duration, Instant, SystemTime};
-use tauri::{AppHandle, Emitter, Manager};
+use std::time::{Duration, SystemTime};
+#[cfg(windows)]
+use std::time::Instant;
+use tauri::{AppHandle, Manager};
+#[cfg(windows)]
+use tauri::Emitter;
+#[cfg(windows)]
 use tauri_plugin_updater::UpdaterExt;
 
 #[derive(Clone, Debug, Serialize)]
@@ -25,6 +30,18 @@ pub struct WhatsNew {
     pub notes: String,
 }
 
+/// On Linux the package manager updates the app.
+#[cfg(target_os = "linux")]
+pub async fn check(_app: &AppHandle) -> anyhow::Result<Option<UpdateInfo>> {
+    Ok(None)
+}
+
+#[cfg(target_os = "linux")]
+pub async fn install(_app: &AppHandle) -> anyhow::Result<()> {
+    anyhow::bail!("updates come from the package manager")
+}
+
+#[cfg(windows)]
 pub async fn check(app: &AppHandle) -> anyhow::Result<Option<UpdateInfo>> {
     let update = app.updater()?.check().await?;
     let info = update.map(|u| UpdateInfo {
@@ -42,10 +59,12 @@ pub async fn check(app: &AppHandle) -> anyhow::Result<Option<UpdateInfo>> {
 
 /// `update://progress` events at most this often: download chunks arrive
 /// every few KB, and each event re-renders the UI.
+#[cfg(windows)]
 const PROGRESS_EVERY: Duration = Duration::from_millis(100);
 
 /// Downloads, stops capture (finalizing any recording) and runs the installer.
 /// On Windows the installer replaces the app and restarts it.
+#[cfg(windows)]
 pub async fn install(app: &AppHandle) -> anyhow::Result<()> {
     let Some(update) = app.updater()?.check().await? else { anyhow::bail!("no update available") };
     let handle = app.clone();
@@ -85,6 +104,7 @@ fn show_after_update_marker(app: &AppHandle) -> Option<PathBuf> {
     app.path().app_local_data_dir().ok().map(|d| d.join("show-after-update"))
 }
 
+#[cfg(windows)]
 fn mark_show_after_update(app: &AppHandle) {
     let Some(p) = show_after_update_marker(app) else { return };
     let res = p.parent().map_or(Ok(()), std::fs::create_dir_all).and_then(|_| std::fs::write(&p, b""));
@@ -113,6 +133,7 @@ fn whats_new_file(app: &AppHandle) -> Option<PathBuf> {
     app.path().app_data_dir().ok().map(|d| d.join("whats-new.json"))
 }
 
+#[cfg(windows)]
 fn save_whats_new(app: &AppHandle, notes: &WhatsNew) {
     let Some(p) = whats_new_file(app) else { return };
     let res = p
@@ -147,6 +168,9 @@ pub fn dismiss_whats_new(app: &AppHandle) -> std::io::Result<()> {
 }
 
 pub fn spawn_periodic(app: AppHandle) {
+    if cfg!(target_os = "linux") {
+        return;
+    }
     // A plain sleeping thread: sleeping in spawn_blocking held a thread of
     // the async runtime's blocking pool for six hours at a time.
     let res = std::thread::Builder::new().name("gc-updates".into()).spawn(move || {

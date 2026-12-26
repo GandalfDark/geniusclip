@@ -9,12 +9,16 @@ use std::fmt::Write as _;
 use std::io::Write as _;
 use std::path::{Path, PathBuf};
 use tauri::{AppHandle, Manager};
+#[cfg(windows)]
 use windows::core::{GUID, HSTRING};
 
 /// Writes the report; returns its path.
 pub fn create(app: &AppHandle) -> anyhow::Result<PathBuf> {
-    use windows::Win32::UI::Shell::FOLDERID_Desktop;
-    let desktop = known_folder(&FOLDERID_Desktop).context("Desktop folder")?;
+    #[cfg(windows)]
+    let desktop = known_folder(&windows::Win32::UI::Shell::FOLDERID_Desktop).context("Desktop folder")?;
+    // Without a Desktop (tiling window managers) the home folder does.
+    #[cfg(target_os = "linux")]
+    let desktop = app.path().desktop_dir().ok().filter(|d| d.is_dir()).or_else(|| app.path().home_dir().ok()).context("Desktop folder")?;
     let now = chrono::Local::now();
     let stamp = now.format("%Y-%m-%d_%H-%M");
     let mut out = desktop.join(format!("GeniusClip-report-{stamp}.zip"));
@@ -74,6 +78,7 @@ fn log_files(app: &AppHandle) -> Vec<PathBuf> {
     files
 }
 
+#[cfg(windows)]
 fn known_folder(id: &GUID) -> Option<PathBuf> {
     use windows::Win32::System::Com::CoTaskMemFree;
     use windows::Win32::UI::Shell::{SHGetKnownFolderPath, KF_FLAG_DEFAULT};
@@ -96,7 +101,7 @@ fn system_info(app: &AppHandle) -> String {
     let _ = writeln!(s, "Created {}", chrono::Local::now().format("%Y-%m-%d %H:%M:%S %:z"));
 
     let _ = writeln!(s, "\n[System]");
-    let _ = writeln!(s, "Windows: {}", windows_version());
+    let _ = writeln!(s, "System: {}", windows_version());
     let threads = std::thread::available_parallelism().map_or(0, |n| n.get());
     let _ = writeln!(s, "CPU: {} ({threads} threads)", cpu_name().unwrap_or_else(|| "?".into()));
     let (total, avail) = memory_mb();
@@ -112,7 +117,7 @@ fn system_info(app: &AppHandle) -> String {
     match geniusclip_engine::list_monitors() {
         Ok(mons) => {
             for m in mons {
-                let hz = refresh_hz(&m.id).map_or("?".into(), |f| f.to_string());
+                let hz = refresh_hz(&m.id).map_or("?".to_string(), |f| f.to_string());
                 let _ = writeln!(
                     s,
                     "- {} ({}): {}x{} @ {hz} Hz, HDR {}{}, at {},{}, on {}",
@@ -170,6 +175,7 @@ fn system_info(app: &AppHandle) -> String {
     s
 }
 
+#[cfg(windows)]
 fn memory_mb() -> (u64, u64) {
     use windows::Win32::System::SystemInformation::{GlobalMemoryStatusEx, MEMORYSTATUSEX};
     let mut m = MEMORYSTATUSEX { dwLength: std::mem::size_of::<MEMORYSTATUSEX>() as u32, ..Default::default() };
@@ -180,6 +186,7 @@ fn memory_mb() -> (u64, u64) {
 }
 
 /// Registry values under HKEY_LOCAL_MACHINE.
+#[cfg(windows)]
 fn reg_string(key: &str, value: &str) -> Option<String> {
     use windows::Win32::Foundation::ERROR_SUCCESS;
     use windows::Win32::System::Registry::{RegGetValueW, HKEY_LOCAL_MACHINE, RRF_RT_REG_SZ};
@@ -195,6 +202,7 @@ fn reg_string(key: &str, value: &str) -> Option<String> {
     Some(String::from_utf16_lossy(&buf[..len]).trim().to_string()).filter(|s| !s.is_empty())
 }
 
+#[cfg(windows)]
 pub(crate) fn reg_dword(key: &str, value: &str) -> Option<u32> {
     use windows::Win32::Foundation::ERROR_SUCCESS;
     use windows::Win32::System::Registry::{RegGetValueW, HKEY_LOCAL_MACHINE, RRF_RT_REG_DWORD};
@@ -207,6 +215,7 @@ pub(crate) fn reg_dword(key: &str, value: &str) -> Option<u32> {
 }
 
 /// E.g. "Windows 11 Pro 23H2 (build 22631.4317), x86_64".
+#[cfg(windows)]
 fn windows_version() -> String {
     const NT: &str = r"SOFTWARE\Microsoft\Windows NT\CurrentVersion";
     let build: u32 = reg_string(NT, "CurrentBuildNumber").and_then(|b| b.parse().ok()).unwrap_or(0);
@@ -218,11 +227,13 @@ fn windows_version() -> String {
     format!("{product} {release} (build {build}.{ubr}), {}", std::env::consts::ARCH)
 }
 
+#[cfg(windows)]
 fn cpu_name() -> Option<String> {
     reg_string(r"HARDWARE\DESCRIPTION\System\CentralProcessor\0", "ProcessorNameString")
 }
 
 /// Hardware adapters with their driver version and memory.
+#[cfg(windows)]
 fn gpus() -> Vec<String> {
     use windows::core::Interface;
     use windows::Win32::Graphics::Dxgi::{CreateDXGIFactory1, IDXGIDevice, IDXGIFactory1, DXGI_ADAPTER_FLAG_SOFTWARE};
@@ -249,12 +260,66 @@ fn gpus() -> Vec<String> {
 }
 
 /// The current refresh rate of a display (GDI device name, `\\.\DISPLAY1`).
+#[cfg(windows)]
 fn refresh_hz(device: &str) -> Option<u32> {
     use windows::Win32::Graphics::Gdi::{EnumDisplaySettingsW, DEVMODEW, ENUM_CURRENT_SETTINGS};
     let mut dm = DEVMODEW { dmSize: std::mem::size_of::<DEVMODEW>() as u16, ..Default::default() };
     let ok = unsafe { EnumDisplaySettingsW(&HSTRING::from(device), ENUM_CURRENT_SETTINGS, &mut dm) }.as_bool();
     // 0 and 1 mean "the hardware's default".
     (ok && dm.dmDisplayFrequency > 1).then_some(dm.dmDisplayFrequency)
+}
+
+#[cfg(target_os = "linux")]
+use linux_system::*;
+
+/// The same questions answered from /proc and /sys.
+#[cfg(target_os = "linux")]
+mod linux_system {
+    use std::path::Path;
+
+    fn read(p: impl AsRef<Path>) -> String {
+        std::fs::read_to_string(p).unwrap_or_default().trim().to_string()
+    }
+
+    /// The system, its desktop and the session's kind.
+    pub fn windows_version() -> String {
+        let release = read("/etc/os-release");
+        let name = release.lines().find_map(|l| l.strip_prefix("PRETTY_NAME=")).unwrap_or("Linux").trim_matches('"').to_string();
+        let var = |v: &str| std::env::var(v).unwrap_or_else(|_| "?".into());
+        format!("{name}, kernel {}, {} on {}", read("/proc/sys/kernel/osrelease"), var("XDG_CURRENT_DESKTOP"), var("XDG_SESSION_TYPE"))
+    }
+
+    pub fn cpu_name() -> Option<String> {
+        read("/proc/cpuinfo").lines().find_map(|l| l.strip_prefix("model name")?.split_once(':').map(|(_, n)| n.trim().to_string()))
+    }
+
+    pub fn memory_mb() -> (u64, u64) {
+        let info = read("/proc/meminfo");
+        let mb = |key: &str| info.lines().find_map(|l| l.strip_prefix(key)?.trim_start_matches(':').split_whitespace().next()?.parse::<u64>().ok()).unwrap_or(0) / 1024;
+        (mb("MemTotal"), mb("MemAvailable"))
+    }
+
+    pub fn gpus() -> Vec<String> {
+        let mut out = Vec::new();
+        for e in std::fs::read_dir("/sys/class/drm").into_iter().flatten().flatten() {
+            let name = e.file_name().to_string_lossy().into_owned();
+            if !name.starts_with("card") || name.contains('-') {
+                continue;
+            }
+            let dev = e.path().join("device");
+            let driver = std::fs::read_link(dev.join("driver")).ok().and_then(|p| p.file_name().map(|n| n.to_string_lossy().into_owned())).unwrap_or_default();
+            out.push(format!("{name}: {driver}, PCI {}:{}", read(dev.join("vendor")), read(dev.join("device"))));
+        }
+        let nvidia = read("/sys/module/nvidia/version");
+        if !nvidia.is_empty() {
+            out.push(format!("NVIDIA driver {nvidia}"));
+        }
+        out
+    }
+
+    pub fn refresh_hz(_monitor: &str) -> Option<u32> {
+        None
+    }
 }
 
 // ---------------------------------------------------------------------------
@@ -272,6 +337,16 @@ struct Privacy {
 }
 
 impl Privacy {
+    #[cfg(target_os = "linux")]
+    fn current() -> Privacy {
+        let home = std::env::var("HOME").ok();
+        let mut names: Vec<String> = std::env::var("USER").ok().into_iter().collect();
+        names.extend(home.as_deref().and_then(|h| Path::new(h).file_name()).map(|n| n.to_string_lossy().into_owned()));
+        let computer = std::fs::read_to_string("/proc/sys/kernel/hostname").map(|h| h.trim().to_string()).ok();
+        Privacy::new(&home.into_iter().collect::<Vec<_>>(), names, computer.into_iter().collect())
+    }
+
+    #[cfg(windows)]
     fn current() -> Privacy {
         use windows::Win32::UI::Shell::FOLDERID_Profile;
         let profile = std::env::var("USERPROFILE")
@@ -331,6 +406,7 @@ impl Privacy {
 }
 
 /// The 8.3 spelling of an existing path, if it differs from `path`.
+#[cfg(windows)]
 fn short_path(path: &str) -> Option<String> {
     use windows::Win32::Storage::FileSystem::GetShortPathNameW;
     let mut buf = vec![0u16; 1024];
@@ -445,7 +521,8 @@ mod tests {
     #[test]
     fn system_details_are_readable() {
         let v = windows_version();
-        assert!(v.starts_with("Windows") && !v.contains("build 0."), "{v}");
+        assert!(!cfg!(windows) || (v.starts_with("Windows") && !v.contains("build 0.")), "{v}");
+        assert!(cfg!(windows) || v.contains("kernel "), "{v}");
         assert!(cpu_name().is_some());
         // No assertion on hardware: CI machines may have no GPU or display.
         eprintln!("{v} | {:?} | {:?} | {:?}", cpu_name(), gpus(), refresh_hz(r"\\.\DISPLAY1"));

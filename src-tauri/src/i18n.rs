@@ -4,7 +4,6 @@
 
 use std::collections::HashMap;
 use std::sync::OnceLock;
-use windows::Win32::Globalization::GetUserDefaultUILanguage;
 
 /// Supported languages; must match LANGS in src/lib/i18n.ts.
 pub const LANGS: [&str; 14] = ["ru", "en", "kk", "uk", "de", "fr", "es", "pt-BR", "pl", "tr", "it", "zh-CN", "ja", "ko"];
@@ -31,8 +30,28 @@ fn tables() -> &'static [HashMap<String, String>] {
     TABLES.get_or_init(|| FILES.iter().map(|f| serde_json::from_str(f).expect("valid locale JSON")).collect())
 }
 
-/// The Windows UI language mapped to a supported one.
+/// The desktop's language (LANG=ru_RU.UTF-8) mapped to a supported one.
+#[cfg(target_os = "linux")]
 pub fn system_lang() -> &'static str {
+    let set = |v| std::env::var(v).ok().filter(|s| !s.is_empty());
+    lang_of(&set("LC_ALL").or_else(|| set("LC_MESSAGES")).or_else(|| set("LANG")).unwrap_or_default())
+}
+
+#[cfg(target_os = "linux")]
+fn lang_of(locale: &str) -> &'static str {
+    match locale.split(['_', '.', '@']).next().unwrap_or("") {
+        "pt" => "pt-BR",
+        "zh" => "zh-CN",
+        // Other CIS languages.
+        "be" | "uz" | "ky" | "tg" | "tk" | "az" | "hy" | "ka" => "ru",
+        l => LANGS.iter().find(|s| **s == l).copied().unwrap_or("en"),
+    }
+}
+
+/// The Windows UI language mapped to a supported one.
+#[cfg(windows)]
+pub fn system_lang() -> &'static str {
+    use windows::Win32::Globalization::GetUserDefaultUILanguage;
     let primary = unsafe { GetUserDefaultUILanguage() } & 0x3ff;
     match primary {
         0x19 => "ru",

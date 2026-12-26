@@ -69,5 +69,13 @@ export interface ClipAudio {
   peaks: number[][];
 }
 
-export const fileUrl = (path: string) =>
-  path.startsWith('data:') || (window as { __GC_MOCK__?: boolean }).__GC_MOCK__ ? path : convertFileSrc(path);
+/** Linux: clips come from a server of the app's own on this computer
+ *  (WebKit stalls on video through the asset protocol). */
+let mediaBase = '';
+export const setMediaBase = (base = '') => (mediaBase = base);
+
+export const fileUrl = (path: string) => {
+  if (path.startsWith('data:') || (window as { __GC_MOCK__?: boolean }).__GC_MOCK__) return path;
+  if (mediaBase && /\.(mp4|mkv|webm|mov|m4a)$/i.test(path)) return mediaBase + encodeURIComponent(path);
+  return convertFileSrc(path);
+};
