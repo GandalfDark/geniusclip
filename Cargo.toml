@@ -67,6 +67,11 @@ lto = true
 opt-level = 3
 strip = true
 
+# Runs while building only. Unoptimized it needs more stack for FFmpeg's
+# headers than Windows gives (the dev profile below optimizes it too).
+[profile.release.package.bindgen]
+opt-level = 2
+
 # Keep the engine fast even in debug builds: capture/encode loops are hot.
 [profile.dev.package.geniusclip-engine]
 opt-level = 2
