@@ -1,6 +1,6 @@
 //! Hardware video encoder fed with D3D11 NV12 surfaces (zero-copy on GPU).
 
-use crate::config::{Codec, EngineConfig};
+use crate::config::{target_bitrate, Codec, EngineConfig};
 use crate::d3d::{VENDOR_AMD, VENDOR_INTEL, VENDOR_NVIDIA};
 use crate::ffutil::*;
 use anyhow::{anyhow, bail, Result};
@@ -73,22 +73,6 @@ fn candidates(codec: Codec, vendor: u32) -> Vec<&'static str> {
         VENDOR_INTEL => vec![mf],
         _ => vec![nv, amf, mf],
     }
-}
-
-/// Bitrate in bits/s for the configured quality at the given size/fps.
-pub fn target_bitrate(cfg: &EngineConfig, w: u32, h: u32, fps: u32) -> i64 {
-    if let Some(kbps) = cfg.bitrate_kbps.filter(|&k| k > 0) {
-        return kbps as i64 * 1000;
-    }
-    // Reference: Mbit/s for 1080p60 H.264, scaled sub-linearly with pixel rate.
-    let base = cfg.quality.reference_mbps();
-    let ratio = (w as f64 * h as f64 * fps as f64) / (1920.0 * 1080.0 * 60.0);
-    let codec_factor = match cfg.codec {
-        Codec::H264 => 1.0,
-        Codec::Hevc => 0.7,
-        Codec::Av1 => 0.65,
-    };
-    (base * ratio.powf(0.75) * codec_factor * 1_000_000.0) as i64
 }
 
 impl VideoEncoder {
@@ -410,23 +394,6 @@ impl Drop for BufRef {
             unsafe { ff::av_buffer_unref(&mut self.0) };
         }
     }
-}
-
-/// Even dimensions no larger than the codec allows, preserving aspect.
-pub fn output_size(cfg: &EngineConfig, src_w: u32, src_h: u32) -> (u32, u32) {
-    let (mut w, mut h) = match cfg.resolution.height() {
-        Some(th) if th < src_h => ((src_w as f64 * th as f64 / src_h as f64).round() as u32, th),
-        _ => (src_w, src_h),
-    };
-    let max_w = match cfg.codec {
-        Codec::H264 => 4096,
-        _ => 8192,
-    };
-    if w > max_w {
-        h = (h as f64 * max_w as f64 / w as f64).round() as u32;
-        w = max_w;
-    }
-    (w & !1, h & !1)
 }
 
 /// The codecs the GPU of the monitor (None: the primary) can encode, found by

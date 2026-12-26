@@ -17,13 +17,18 @@ use crossbeam_channel::{bounded, Receiver, Sender, TrySendError};
 use std::collections::VecDeque;
 use std::fs::{File, OpenOptions};
 use std::io;
+#[cfg(unix)]
+use std::os::unix::fs::FileExt;
+#[cfg(windows)]
 use std::os::windows::fs::{FileExt, OpenOptionsExt};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Weak};
 use std::time::{Duration, Instant};
 
+#[cfg(windows)]
 const FILE_FLAG_DELETE_ON_CLOSE: u32 = 0x0400_0000;
+#[cfg(windows)]
 const FILE_ATTRIBUTE_NOT_CONTENT_INDEXED: u32 = 0x0000_2000;
 
 /// A new segment is started after this many bytes (≈ 15 s at 32 Mbit/s).
@@ -48,13 +53,14 @@ pub struct Segment {
 
 impl Segment {
     fn create(path: &Path) -> io::Result<Segment> {
-        let file = OpenOptions::new()
-            .read(true)
-            .write(true)
-            .create_new(true)
-            .custom_flags(FILE_FLAG_DELETE_ON_CLOSE)
-            .attributes(FILE_ATTRIBUTE_NOT_CONTENT_INDEXED)
-            .open(path)?;
+        let mut options = OpenOptions::new();
+        options.read(true).write(true).create_new(true);
+        #[cfg(windows)]
+        options.custom_flags(FILE_FLAG_DELETE_ON_CLOSE).attributes(FILE_ATTRIBUTE_NOT_CONTENT_INDEXED);
+        let file = options.open(path)?;
+        // The same as delete-on-close: gone with the last handle.
+        #[cfg(unix)]
+        std::fs::remove_file(path)?;
         Ok(Segment { file, len: AtomicU64::new(0) })
     }
 
@@ -65,7 +71,11 @@ impl Segment {
         let offset = self.len.load(Ordering::Acquire);
         let mut done = 0;
         while done < data.len() {
-            done += self.file.seek_write(&data[done..], offset + done as u64)?;
+            #[cfg(windows)]
+            let n = self.file.seek_write(&data[done..], offset + done as u64)?;
+            #[cfg(unix)]
+            let n = self.file.write_at(&data[done..], offset + done as u64)?;
+            done += n;
         }
         self.len.store(offset + data.len() as u64, Ordering::Release);
         Ok(offset)
@@ -74,7 +84,10 @@ impl Segment {
     pub fn read_at(&self, offset: u64, dst: &mut [u8]) -> io::Result<()> {
         let mut done = 0;
         while done < dst.len() {
+            #[cfg(windows)]
             let n = self.file.seek_read(&mut dst[done..], offset + done as u64)?;
+            #[cfg(unix)]
+            let n = self.file.read_at(&mut dst[done..], offset + done as u64)?;
             if n == 0 {
                 return Err(io::ErrorKind::UnexpectedEof.into());
             }

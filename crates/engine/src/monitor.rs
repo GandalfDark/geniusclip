@@ -6,10 +6,12 @@
 //! and converts with swresample; it starts only once the microphone delivers
 //! audio, so the two streams are never set up at the same moment.
 
-use crate::audio::{capture_thread, enumerator, sample_format, ComInit, SourceKind, SourceRing, RATE};
+use crate::aac::RATE;
+use crate::audio::{capture_thread, enumerator, sample_format, ComInit, SourceKind, SourceRing};
 use crate::clock;
 use crate::denoise::{self, DenoiseControl, Levels};
 use crate::ffutil::check;
+use crate::types::{MonitorEvent, MonitorSink};
 use anyhow::{bail, Context, Result};
 use ffmpeg_sys_next as ff;
 use std::collections::VecDeque;
@@ -30,15 +32,6 @@ const LATENCY: i64 = RATE * 90 / 1000;
 const MAX_RUN: Duration = Duration::from_secs(10 * 60);
 /// How long to wait for the first microphone samples.
 const MIC_TIMEOUT: Duration = Duration::from_secs(5);
-
-pub enum MonitorEvent {
-    /// Peak levels (0..1) before and after noise suppression, ~20 per second.
-    Level { before: f32, after: f32 },
-    /// The monitor ended by itself (error or time limit).
-    Stopped { error: Option<String> },
-}
-
-pub type MonitorSink = Box<dyn Fn(MonitorEvent) + Send>;
 
 /// Threads are not joined on drop: a WASAPI call stuck in a hung Windows
 /// audio service must not freeze the caller (the UI). They exit on `stop`.

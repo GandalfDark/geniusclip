@@ -1,7 +1,7 @@
 //! Monitor enumeration and D3D11 device creation.
 
+use crate::types::MonitorInfo;
 use anyhow::{anyhow, Context, Result};
-use serde::Serialize;
 use std::collections::HashMap;
 use windows::core::Interface;
 use windows::Win32::Devices::Display::*;
@@ -15,25 +15,6 @@ use windows::Win32::UI::WindowsAndMessaging::MONITORINFOF_PRIMARY;
 pub const VENDOR_NVIDIA: u32 = 0x10DE;
 pub const VENDOR_AMD: u32 = 0x1002;
 pub const VENDOR_INTEL: u32 = 0x8086;
-
-#[derive(Clone, Debug, Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct MonitorInfo {
-    /// GDI device name, e.g. `\\.\DISPLAY1` — stable identifier used in settings.
-    pub id: String,
-    /// Human readable monitor name from EDID, e.g. "DELL S2721DGF".
-    pub name: String,
-    pub width: u32,
-    pub height: u32,
-    pub x: i32,
-    pub y: i32,
-    pub primary: bool,
-    pub hdr: bool,
-    pub adapter: String,
-    pub vendor_id: u32,
-    /// Refresh rate (Hz), 0 when unknown.
-    pub refresh_hz: f64,
-}
 
 /// The display's current refresh rate (Hz), 0 when unknown. GDI gives
 /// whole hertz (59.94 reads 59): the exact rate is the output's mode nearest

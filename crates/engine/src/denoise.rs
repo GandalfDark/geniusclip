@@ -21,7 +21,7 @@
 //! with the gate (which leaves it awake 30-70% of the time in a game), and
 //! it keeps its noise estimate up to date only by hearing the noise.
 
-use crate::audio::RATE;
+use crate::aac::RATE;
 use anyhow::Result;
 use crossbeam_channel::{Receiver, Sender};
 use df::tract::{DfParams, DfTract, RuntimeParams};
@@ -33,7 +33,6 @@ use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::Arc;
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
-use windows::Win32::System::Threading::{GetCurrentThread, SetThreadPriority, THREAD_PRIORITY_BELOW_NORMAL, THREAD_PRIORITY_NORMAL};
 
 /// Chunks queued for the denoise thread (WASAPI packets, usually 10 ms).
 /// When full, the capture thread writes the audio itself, unprocessed.
@@ -559,9 +558,7 @@ impl Denoiser {
             let history: Vec<f32> = self.raw.range(end % self.hop..end).copied().collect();
             let spawned = std::thread::Builder::new().name("gc-denoise-load".into()).spawn(move || {
                 // RNNoise carries on meanwhile: no hurry.
-                unsafe {
-                    let _ = SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_BELOW_NORMAL);
-                }
+                crate::prio::below_normal();
                 let mut m = Deep::load(a)?;
                 m.warm(&history);
                 Ok(Loaded(m))
@@ -600,6 +597,11 @@ impl Denoiser {
             self.push((f[0] + f[1]) * 0.5, out, &mut start);
         }
         start
+    }
+
+    /// The timeline index `process` expects next.
+    pub fn next_index(&self) -> i64 {
+        self.base.unwrap_or(0) + self.fed
     }
 
     /// Feeds one sample; a full hop is processed and appended to `out`
@@ -864,9 +866,7 @@ pub fn spawn(
             // Not above the game's threads: it runs 100 times a second, and a
             // chunk it is late for goes out unprocessed (`MAX_WAIT`) rather than
             // lost.
-            unsafe {
-                let _ = SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_NORMAL);
-            }
+            crate::prio::normal();
             let mut model: Option<Denoiser> = None;
             let mut failed = false;
             let (mut out, mut tail, mut zeros) = (Vec::new(), Vec::new(), Vec::new());

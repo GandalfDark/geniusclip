@@ -3,6 +3,7 @@
 //! with Direct2D straight onto a copy of the last frame.
 
 use crate::dup::Rotation;
+use crate::types::HoldCard;
 use anyhow::Result;
 use windows::core::{w, Interface};
 use windows::Win32::Graphics::Direct2D::Common::*;
@@ -11,15 +12,6 @@ use windows::Win32::Graphics::Direct3D11::ID3D11Texture2D;
 use windows::Win32::Graphics::DirectWrite::*;
 use windows::Win32::Graphics::Dxgi::Common::DXGI_FORMAT_B8G8R8A8_UNORM;
 use windows::Win32::Graphics::Dxgi::IDXGISurface;
-
-/// Text of the card, in the app's language.
-#[derive(Clone, Debug)]
-pub struct HoldCard {
-    pub title: String,
-    pub subtitle: String,
-    /// Accent colour of the icon, RGB.
-    pub accent: [u8; 3],
-}
 
 fn color(r: f32, g: f32, b: f32, a: f32) -> D2D1_COLOR_F {
     D2D1_COLOR_F { r, g, b, a }

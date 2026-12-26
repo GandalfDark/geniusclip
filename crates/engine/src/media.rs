@@ -68,8 +68,9 @@ pub fn probe(path: &Path) -> Result<MediaInfo> {
     Ok(info)
 }
 
-/// Decodes one frame near `at_seconds` and writes it as a JPEG no wider than `max_w`.
-pub fn thumbnail(path: &Path, out: &Path, max_w: u32, at_seconds: f64) -> Result<()> {
+/// Decodes the video's frame near `at_seconds` (the keyframe before it), or
+/// with `last` the very last one.
+fn decode_frame(path: &Path, at_seconds: f64, last: bool) -> Result<AvFrame> {
     let input = Input::open(path)?;
     unsafe {
         let vidx = ff::av_find_best_stream(input.0, ff::AVMediaType::AVMEDIA_TYPE_VIDEO, -1, -1, ptr::null_mut(), 0);
@@ -95,23 +96,61 @@ pub fn thumbnail(path: &Path, out: &Path, max_w: u32, at_seconds: f64) -> Result
         }
 
         let pkt = AvPacket::new();
-        let frame = AvFrame::new();
+        let (mut frame, mut next) = (AvFrame::new(), AvFrame::new());
         let mut got = false;
-        while !got && ff::av_read_frame(input.0, pkt.0) >= 0 {
-            if (*pkt.0).stream_index == vidx {
-                if ff::avcodec_send_packet(dctx.0, pkt.0) >= 0 && ff::avcodec_receive_frame(dctx.0, frame.0) >= 0 {
-                    got = true;
-                }
+        let mut receive = |got: &mut bool| {
+            while (last || !*got) && ff::avcodec_receive_frame(dctx.0, next.0) >= 0 {
+                std::mem::swap(&mut frame, &mut next);
+                *got = true;
+            }
+        };
+        while (last || !got) && ff::av_read_frame(input.0, pkt.0) >= 0 {
+            if (*pkt.0).stream_index == vidx && ff::avcodec_send_packet(dctx.0, pkt.0) >= 0 {
+                receive(&mut got);
             }
             ff::av_packet_unref(pkt.0);
         }
-        if !got {
+        if last || !got {
             ff::avcodec_send_packet(dctx.0, ptr::null());
-            got = ff::avcodec_receive_frame(dctx.0, frame.0) >= 0;
+            receive(&mut got);
         }
         if !got {
             bail!("could not decode a frame");
         }
+        Ok(frame)
+    }
+}
+
+/// The last frame of a video as a PNG in full size.
+#[cfg(target_os = "linux")]
+pub(crate) fn last_frame_png(path: &Path, out: &Path) -> Result<()> {
+    let at = (probe(path)?.duration - 1.0).max(0.0);
+    let frame = decode_frame(path, at, true)?;
+    unsafe {
+        let f = &*frame.0;
+        let (w, h) = (f.width, f.height);
+        let rgb = ff::AVPixelFormat::AV_PIX_FMT_RGB24;
+        encode_image(out, ff::AVCodecID::AV_CODEC_ID_PNG, rgb, w, h, |dst| {
+            let from = std::mem::transmute::<c_int, ff::AVPixelFormat>(f.format);
+            let sws = ff::sws_getContext(w, h, from, w, h, rgb, ff::SwsFlags::SWS_BICUBIC as c_int, ptr::null_mut(), ptr::null_mut(), ptr::null());
+            if sws.is_null() {
+                bail!("sws_getContext");
+            }
+            // The recorder writes BT.709; scaling assumes BT.601 unless told.
+            let bt709 = ff::sws_getCoefficients(ff::SWS_CS_ITU709 as c_int);
+            let full = (f.color_range == ff::AVColorRange::AVCOL_RANGE_JPEG) as c_int;
+            ff::sws_setColorspaceDetails(sws, bt709, full, bt709, 1, 0, 1 << 16, 1 << 16);
+            ff::sws_scale(sws, f.data.as_ptr() as _, f.linesize.as_ptr(), 0, h, (*dst).data.as_ptr(), (*dst).linesize.as_ptr());
+            ff::sws_freeContext(sws);
+            Ok(())
+        })
+    }
+}
+
+/// Decodes one frame near `at_seconds` and writes it as a JPEG no wider than `max_w`.
+pub fn thumbnail(path: &Path, out: &Path, max_w: u32, at_seconds: f64) -> Result<()> {
+    let frame = decode_frame(path, at_seconds, false)?;
+    unsafe {
         let f = &*frame.0;
         let (sw, sh) = (f.width, f.height);
         let dw = (max_w as i32).min(sw) & !1;
@@ -219,6 +258,12 @@ pub fn save_png_bgra(out: &Path, w: u32, h: u32, pitch: usize, bgra: &[u8]) -> R
 /// The video starts at the preceding keyframe internally; an MP4 edit list
 /// makes players begin exactly at `start`.
 pub fn trim(input_path: &Path, output: &Path, start: f64, end: f64) -> Result<()> {
+    copy(input_path, output, start, end, None, None)
+}
+
+/// `trim`; with `titles`, the audio tracks past them are left out, and with
+/// `comment`, it replaces the clip's own.
+pub fn copy(input_path: &Path, output: &Path, start: f64, end: f64, titles: Option<&[&str]>, comment: Option<&str>) -> Result<()> {
     if end <= start {
         bail!("empty selection");
     }
@@ -228,6 +273,7 @@ pub fn trim(input_path: &Path, output: &Path, start: f64, end: f64) -> Result<()
     unsafe {
         let mut descs = Vec::new();
         let mut map = vec![None; input.streams().len()];
+        let mut audio = 0;
         for (i, &st) in input.streams().iter().enumerate() {
             let par = (*st).codecpar;
             let kind = match (*par).codec_type {
@@ -235,11 +281,18 @@ pub fn trim(input_path: &Path, output: &Path, start: f64, end: f64) -> Result<()
                 ff::AVMediaType::AVMEDIA_TYPE_AUDIO => StreamKind::Audio,
                 _ => continue,
             };
-            let title = dict_get((*st).metadata, "handler_name").unwrap_or_default();
+            let mut title = dict_get((*st).metadata, "handler_name").unwrap_or_default();
+            if let (StreamKind::Audio, Some(titles)) = (kind, titles) {
+                audio += 1;
+                match titles.get(audio - 1) {
+                    Some(t) => title = t.to_string(),
+                    None => continue,
+                }
+            }
             map[i] = Some(descs.len());
             descs.push(StreamDesc { kind, params: CodecParams::from_params(par)?, time_base: (*st).time_base, title });
         }
-        let comment = dict_get((*input.0).metadata, "comment").unwrap_or_default();
+        let comment = comment.map(String::from).or_else(|| dict_get((*input.0).metadata, "comment")).unwrap_or_default();
         let mut mux = crate::mux::Muxer::create(output, &descs, false, &comment)?;
 
         ff::av_seek_frame(input.0, -1, start_us * ff::AV_TIME_BASE as i64 / 1_000_000, ff::AVSEEK_FLAG_BACKWARD as c_int);

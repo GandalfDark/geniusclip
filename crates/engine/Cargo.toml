@@ -14,8 +14,6 @@ parking_lot.workspace = true
 crossbeam-channel.workspace = true
 serde.workspace = true
 ffmpeg-sys-next.workspace = true
-windows.workspace = true
-windows-core.workspace = true
 # Microphone noise suppression (DeepFilterNet 3, model embedded). Not on
 # crates.io with the realtime engine, so pinned to a commit; tract must match
 # the version it was built against (newer tract uses another ndarray).
@@ -33,6 +31,18 @@ tract-pulse-opl = "=0.21.4"
 # Light noise suppression for low strengths (RNNoise in pure Rust, model
 # embedded; BSD-3-Clause). Without the defaults: no command-line tool.
 nnnoiseless = { version = "0.5.2", default-features = false }
+
+[target.'cfg(windows)'.dependencies]
+windows.workspace = true
+windows-core.workspace = true
+
+[target.'cfg(target_os = "linux")'.dependencies]
+libc = "0.2"
+serde_json.workspace = true
+# Microphone check and the "clip saved" sound, through PipeWire's or
+# PulseAudio's server.
+libpulse-binding = "2"
+libpulse-simple-binding = "2"
 
 [dev-dependencies]
 serde_json.workspace = true

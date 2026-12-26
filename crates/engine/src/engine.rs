@@ -7,7 +7,7 @@ use crate::buffer::ReplayBuffer;
 use crate::denoise::DenoiseControl;
 use crate::disk::DiskStore;
 use crate::monitor::MicMonitor;
-pub use crate::monitor::MonitorEvent;
+use crate::types::{EngineEvent, EngineStatus, HoldCard, MonitorEvent, SaveOutcome};
 use crate::clock;
 use crate::config::EngineConfig;
 use crate::convert::Converter;
@@ -17,11 +17,11 @@ use crate::dup::{rotate_bgra, Duplicator, Poll, Rotation};
 use crate::ffutil::{Packet, StreamDesc, StreamKind};
 use crate::media;
 use crate::mux::{self, Recorder};
-use crate::venc::{output_size, VideoEncoder};
+use crate::config::output_size;
+use crate::venc::VideoEncoder;
 use anyhow::{anyhow, bail, Context, Result};
 use crossbeam_channel::{bounded, Receiver, Sender};
 use parking_lot::Mutex;
-use serde::Serialize;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::Arc;
@@ -36,67 +36,7 @@ use windows::Win32::System::Threading::{
     CREATE_WAITABLE_TIMER_HIGH_RESOLUTION, INFINITE, THREAD_PRIORITY_ABOVE_NORMAL, THREAD_PRIORITY_HIGHEST, TIMER_ALL_ACCESS,
 };
 
-#[derive(Clone, Debug, Serialize)]
-#[serde(tag = "type", rename_all = "camelCase")]
-pub enum EngineEvent {
-    Status(EngineStatus),
-    #[serde(rename_all = "camelCase")]
-    ClipSaved { path: PathBuf, seconds: f64 },
-    #[serde(rename_all = "camelCase")]
-    ClipFailed { error: String },
-    #[serde(rename_all = "camelCase")]
-    RecordingStarted { path: PathBuf },
-    #[serde(rename_all = "camelCase")]
-    RecordingSaved { path: PathBuf },
-    #[serde(rename_all = "camelCase")]
-    RecordingFailed { error: String },
-    #[serde(rename_all = "camelCase")]
-    ScreenshotSaved { path: PathBuf },
-    #[serde(rename_all = "camelCase")]
-    ScreenshotFailed { error: String },
-    #[serde(rename_all = "camelCase")]
-    Error { message: String },
-}
-
-#[derive(Clone, Debug, Serialize, Default)]
-#[serde(rename_all = "camelCase")]
-pub struct EngineStatus {
-    /// Capture pipeline is running.
-    pub running: bool,
-    pub replay_enabled: bool,
-    pub replay_seconds: u32,
-    pub recording: bool,
-    pub recording_seconds: f64,
-    pub buffer_seconds: f64,
-    pub buffer_bytes: u64,
-    pub encoder: String,
-    pub width: u32,
-    pub height: u32,
-    /// Capture ticks per second that had an image to show, encoded or
-    /// unchanged (with a variable frame rate a static screen is not slow).
-    pub fps: f32,
-    pub dropped_frames: u64,
-    /// Frames dropped during the last 10 seconds (0 when capture keeps up).
-    pub dropped_recent: u64,
-    /// Capture is paused (display off, locked, or on battery by choice).
-    pub paused: bool,
-    pub last_error: Option<String>,
-    /// Noise suppression is on but its model failed to load.
-    pub noise_unavailable: bool,
-    /// The codec asked for, when the GPU can't encode it and capture runs in H.264.
-    pub codec_fallback: Option<crate::config::Codec>,
-}
-
 type EventSink = Arc<dyn Fn(EngineEvent) + Send + Sync>;
-
-/// Result of a save request.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum SaveOutcome {
-    /// Writing started; `ClipSaved`/`ClipFailed` follows.
-    Started,
-    /// Everything in the buffer is already in the previous clip.
-    NothingNew,
-}
 
 /// A continuation clip shorter than this is not worth a file.
 const MIN_NEW_US: i64 = 1_000_000;
@@ -157,7 +97,7 @@ struct Shared {
     dropped_recent: AtomicU64,
     /// Repeat the last desktop frame instead of capturing (see `set_hold`).
     hold: AtomicBool,
-    hold_card: Mutex<Option<crate::card::HoldCard>>,
+    hold_card: Mutex<Option<HoldCard>>,
 }
 
 impl Shared {
@@ -730,7 +670,7 @@ impl Engine {
     /// and labelled with the card. The in-game menu covers the whole screen,
     /// so its time in a clip shows the game as it was when the menu opened
     /// instead of the menu. `None` resumes capture.
-    pub fn set_hold(&self, card: Option<crate::card::HoldCard>) {
+    pub fn set_hold(&self, card: Option<HoldCard>) {
         let on = card.is_some();
         *self.shared.hold_card.lock() = card;
         self.shared.hold.store(on, Ordering::Relaxed);

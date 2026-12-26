@@ -1,7 +1,8 @@
 //! Audio track tools for saved clips: list tracks, extract them for preview,
 //! and trim with per-track volume (video is copied, audio re-encoded).
 
-use crate::audio::{AudioEncoder, BLOCK, RATE};
+use crate::aac::{AudioEncoder, BLOCK, RATE};
+use crate::denoise::Denoiser;
 use crate::ffutil::*;
 use crate::media::{dict_get, Input};
 use crate::mux::Muxer;
@@ -182,6 +183,8 @@ struct Source {
     /// Interleaved stereo.
     buf: VecDeque<f32>,
     eof: bool,
+    /// Noise suppression on the way in.
+    clean: Option<Denoiser>,
 }
 
 impl Source {
@@ -194,18 +197,42 @@ impl Source {
         let n = f.nb_samples as usize;
         let ch = f.ch_layout.nb_channels.max(1) as usize;
         let idx = if f.pts == ff::AV_NOPTS_VALUE { self.end().unwrap_or(0) } else { rescale(f.pts, self.tb, q(1, RATE as i32)) };
+        let l = std::slice::from_raw_parts(f.data[0] as *const f32, n);
+        let r = if ch > 1 { std::slice::from_raw_parts(f.data[1] as *const f32, n) } else { l };
+        let samples = l.iter().zip(r).flat_map(|(l, r)| [*l, *r]);
+        match self.clean.as_mut() {
+            None => self.append(idx, samples),
+            Some(d) => {
+                let samples: Vec<f32> = samples.collect();
+                let mut out = Vec::new();
+                if let Some(at) = d.process(idx, &samples, &mut out) {
+                    self.append(at, out.into_iter());
+                }
+            }
+        }
+    }
+
+    fn append(&mut self, idx: i64, samples: impl Iterator<Item = f32>) {
         match self.end() {
             None => self.first = Some(idx),
             // Fill small gaps with silence; overlaps are trimmed.
             Some(e) if idx > e => self.buf.extend(std::iter::repeat(0.0).take(((idx - e) as usize).min(RATE as usize) * 2)),
             _ => {}
         }
-        let l = std::slice::from_raw_parts(f.data[0] as *const f32, n);
-        let r = if ch > 1 { std::slice::from_raw_parts(f.data[1] as *const f32, n) } else { l };
-        for i in 0..n {
-            self.buf.push_back(l[i]);
-            self.buf.push_back(r[i]);
+        self.buf.extend(samples);
+    }
+
+    /// The input ended: what the noise suppression still holds comes out.
+    fn finish(&mut self) {
+        if let Some(mut d) = self.clean.take() {
+            let mut out = Vec::new();
+            // Past its latency (the current hop and three more at most).
+            let next = d.next_index();
+            if let Some(at) = d.process(next, &[0.0; 8 * 480], &mut out) {
+                self.append(at, out.into_iter());
+            }
         }
+        self.eof = true;
     }
 
     /// Takes BLOCK stereo samples starting at `pos` (silence where missing).
@@ -236,11 +263,35 @@ impl Source {
     }
 }
 
+/// What `export` does to a clip's audio.
+#[derive(Default)]
+pub struct AudioEdit<'a> {
+    /// Per track (1.0 = unchanged, 0.0 = muted); tracks past the end stay as
+    /// they are.
+    pub gains: &'a [f32],
+    /// Instead of the tracks' own titles.
+    pub titles: Option<&'a [&'a str]>,
+    /// Instead of the clip's own comment.
+    pub comment: Option<&'a str>,
+    /// Suppress noise in this track, at this strength.
+    pub clean: Option<(usize, u32)>,
+    /// Write only the first tracks (the others still count in the mix).
+    pub keep: Option<usize>,
+    /// The fast AAC coder: right after recording, when time matters.
+    pub fast: bool,
+}
+
 /// Lossless video trim with re-encoded audio at the given per-track gains
 /// (1.0 = unchanged, 0.0 = muted). With GeniusClip's mix layout, the mix
 /// track is rebuilt as the sum of the tracks after it, each at its gain
 /// (game × gains[1] + mic × gains[2] + …); gains[0] is not used.
 pub fn trim_with_gains(input_path: &Path, output: &Path, start: f64, end: f64, gains: &[f32]) -> Result<()> {
+    export(input_path, output, start, end, &AudioEdit { gains, ..Default::default() })
+}
+
+/// `trim_with_gains` with more to do to the audio.
+pub fn export(input_path: &Path, output: &Path, start: f64, end: f64, edit: &AudioEdit) -> Result<()> {
+    let gains = edit.gains;
     if end <= start {
         bail!("empty selection");
     }
@@ -271,24 +322,31 @@ pub fn trim_with_gains(input_path: &Path, output: &Path, start: f64, end: f64, g
                     check(ff::avcodec_open2(dec.0, codec, ptr::null_mut()), "open audio decoder")?;
                     titles.push(dict_get((*st).metadata, "handler_name").unwrap_or_default());
                     bitrates.push(if (*par).bit_rate > 0 { (*par).bit_rate } else { 160_000 });
-                    sources.push(Source { stream: i, dec, tb: (*st).time_base, first: None, buf: VecDeque::new(), eof: false });
+                    let clean = match edit.clean {
+                        Some((k, strength)) if k == sources.len() => Some(Denoiser::new(strength)?),
+                        _ => None,
+                    };
+                    sources.push(Source { stream: i, dec, tb: (*st).time_base, first: None, buf: VecDeque::new(), eof: false, clean });
                 }
                 _ => {}
             }
         }
         let Some((vidx, vdesc)) = video else { bail!("no video stream") };
+        if let Some(t) = edit.titles.filter(|t| t.len() == titles.len()) {
+            titles = t.iter().map(|t| t.to_string()).collect();
+        }
         let remix = is_mix_layout(&titles);
         let gain: Vec<f32> = (0..titles.len()).map(|k| gains.get(k).copied().unwrap_or(1.0).clamp(0.0, 4.0)).collect();
 
         let mut encoders = Vec::new();
         let mut descs = vec![vdesc];
-        for (k, t) in titles.iter().enumerate() {
+        for (k, t) in titles.iter().enumerate().take(edit.keep.unwrap_or(titles.len())) {
             // A one-off export: the default coder's quality is worth its time.
-            let enc = AudioEncoder::new(bitrates[k].clamp(96_000, 256_000), false)?;
+            let enc = AudioEncoder::new(bitrates[k].clamp(96_000, 256_000), edit.fast)?;
             descs.push(StreamDesc { kind: StreamKind::Audio, params: enc.params.clone(), time_base: enc.time_base, title: t.clone() });
             encoders.push(enc);
         }
-        let comment = dict_get((*input.0).metadata, "comment").unwrap_or_default();
+        let comment = edit.comment.map(String::from).or_else(|| dict_get((*input.0).metadata, "comment")).unwrap_or_default();
         let mut mux = Muxer::create(output, &descs, false, &comment)?;
 
         ff::av_seek_frame(input.0, -1, start_us * ff::AV_TIME_BASE as i64 / 1_000_000, ff::AVSEEK_FLAG_BACKWARD as c_int);
@@ -369,7 +427,7 @@ pub fn trim_with_gains(input_path: &Path, output: &Path, start: f64, end: f64, g
                 s.push_frame(frame.0);
                 ff::av_frame_unref(frame.0);
             }
-            s.eof = true;
+            s.finish();
         }
         produce(&mut sources, &mut mux, &mut encoders, &mut pos)?;
         for (k, enc) in encoders.iter_mut().enumerate() {
