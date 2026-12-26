@@ -3,15 +3,15 @@
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
-  <title>GeniusClip — free instant replay for Windows</title>
-  <meta name="description" content="A free Windows app that keeps the last minutes of your game in memory and saves them as a clip with Alt+F8. No account, no ads, open source (GPL-3.0)." />
+  <title>GeniusClip — free instant replay for Windows and Linux</title>
+  <meta name="description" content="A free app for Windows and Linux that keeps the last minutes of your game in memory and saves them as a clip with Alt+F8. No account, no ads, open source (GPL-3.0)." />
   <meta name="color-scheme" content="dark" />
   <meta name="theme-color" content="#141417" />
   <!-- Link previews (Telegram, Discord, search): English, like the app's defaults. -->
   <meta property="og:type" content="website" />
   <meta property="og:site_name" content="GeniusClip" />
   <meta property="og:title" content="GeniusClip — your game is already recorded" />
-  <meta property="og:description" content="A free Windows app: the last minutes of your game are always in memory, and Alt+F8 saves them as a clip. No account, no ads, open source." />
+  <meta property="og:description" content="A free app for Windows and Linux: the last minutes of your game are always in memory, and Alt+F8 saves them as a clip. No account, no ads, open source." />
   <meta property="og:image" content="https://gandalfdark.github.io/img/og.png" />
   <meta property="og:image:width" content="1200" />
   <meta property="og:image:height" content="630" />
@@ -20,7 +20,7 @@
   <meta property="og:locale" content="en_US" />
   <meta name="twitter:card" content="summary_large_image" />
   <meta name="twitter:title" content="GeniusClip — your game is already recorded" />
-  <meta name="twitter:description" content="A free Windows app: the last minutes of your game are always in memory, and Alt+F8 saves them as a clip. No account, no ads, open source." />
+  <meta name="twitter:description" content="A free app for Windows and Linux: the last minutes of your game are always in memory, and Alt+F8 saves them as a clip. No account, no ads, open source." />
   <meta name="twitter:image" content="https://gandalfdark.github.io/img/og.png" />
   <link rel="icon" type="image/png" href="img/favicon.png" />
   <link rel="apple-touch-icon" href="img/apple-touch-icon.png" />
@@ -105,11 +105,16 @@
           <span data-i18n="hero.title1">Your game is already recorded.</span>
           <span class="muted" data-i18n="hero.title2">Just decide what to keep.</span>
         </h1>
-        <p class="lead" data-i18n="hero.lead">GeniusClip is a free app for Windows. It keeps the last minutes of your game in memory and saves them as a clip when you press Alt+F8. No account, no ads, and the code is open.</p>
+        <p class="lead" data-i18n="hero.lead">GeniusClip is a free app for Windows and Linux. It keeps the last minutes of your game in memory and saves them as a clip when you press Alt+F8. No account, no ads, and the code is open.</p>
         <p class="cta">
           <a class="btn btn-main download-link" href="https://github.com/GandalfDark/geniusclip-releases/releases/latest/download/GeniusClip-Setup.exe">
             <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 4.5v10M8 10.5l4 4 4-4M5 16.5v1a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2v-1" /></svg>
             <span data-i18n="dl.button">Download for Windows</span>
+          </a>
+          <a class="btn btn-main btn-line linux-link" href="https://github.com/GandalfDark/geniusclip#linux" aria-haspopup="dialog">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 4.5v10M8 10.5l4 4 4-4M5 16.5v1a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2v-1" /></svg>
+            <span data-i18n="dl.linux">Download for Linux</span>
+            <span class="beta" data-i18n="dl.beta">beta</span>
           </a>
         </p>
         <div class="meta dots">
@@ -117,12 +122,13 @@
             <span class="m-version" hidden></span>
             <span class="m-size" hidden></span>
             <span data-i18n="dl.os">Windows 10 and 11</span>
+            <span data-i18n="dl.osLinux">Arch Linux and NixOS</span>
             <span>GPL-3.0</span>
             <span><a href="https://github.com/GandalfDark/geniusclip" data-i18n="dl.source">Source code on GitHub</a></span>
           </p>
         </div>
         <div class="mobile-note" hidden>
-          <p data-i18n="dl.mobile">GeniusClip runs on Windows PCs. Open this page there, or copy the link.</p>
+          <p data-i18n="dl.mobile">GeniusClip runs on Windows and Linux PCs. Open this page there, or copy the link.</p>
           <button class="btn btn-quiet copy-link" type="button" data-i18n="dl.copy">Copy link</button>
         </div>
       </div>
@@ -199,10 +205,10 @@
       <div class="faq panel">
         <details><summary data-i18n="faq.q1">Windows says “Windows protected your PC”. Is that OK?</summary><p data-i18n="faq.a1">Yes. The installer doesn't have a digital signature yet, so Windows doesn't recognize it. Click “More info”, then “Run anyway”.</p></details>
         <details><summary data-i18n="faq.q2">Can anti-cheat ban me for it?</summary><p data-i18n="faq.a2">No. GeniusClip doesn't inject into games or touch their files — it captures the screen with standard Windows tools, like OBS or Discord.</p></details>
-        <details><summary data-i18n="faq.q3">What PC do I need?</summary><p data-i18n="faq.a3">Windows 10 or 11 (64-bit). Best with a recent NVIDIA, AMD or Intel graphics card — then recording barely loads your system.</p></details>
+        <details><summary data-i18n="faq.q3">What PC do I need?</summary><p data-i18n="faq.a3">Windows 10 or 11 (64-bit). Best with a recent NVIDIA, AMD or Intel graphics card — then recording barely loads your system. On Linux: Arch Linux or NixOS (beta).</p></details>
         <details><summary data-i18n="faq.q4">Where are my clips?</summary><p data-i18n="faq.a4">In “Videos\GeniusClip”, with a folder per game. You can change the folder in settings.</p></details>
         <details><summary data-i18n="faq.q5">Is it free?</summary><p data-i18n="faq.a5">Yes. No ads, no sign-up, no subscription.</p></details>
-        <details><summary data-i18n="faq.q6">How do I update?</summary><p data-i18n="faq.a6">You don't have to: the app checks for updates and installs them with one click.</p></details>
+        <details><summary data-i18n="faq.q6">How do I update?</summary><p data-i18n="faq.a6">You don't have to: the app checks for updates and installs them with one click. On Linux there are no automatic updates yet: on Arch, install the new package; on NixOS, update the flake.</p></details>
       </div>
     </section>
   </main>
@@ -242,6 +248,81 @@
           </button>
         </div>
       </div>
+    </div>
+  </dialog>
+
+  <!-- "Download for Linux": the Arch package and the NixOS flake. -->
+  <dialog class="linux" aria-labelledby="lx-title">
+    <div class="lx">
+      <div class="lx-top">
+        <h2 id="lx-title"><span data-i18n="lx.title">GeniusClip for Linux</span> <span class="beta" data-i18n="dl.beta">beta</span></h2>
+        <button class="btn btn-quiet btn-icon lx-close" type="button" aria-label="Close" data-i18n-label="lb.close">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18" /></svg>
+        </button>
+      </div>
+      <div class="lx-cols">
+        <section aria-labelledby="lx-arch">
+          <h3 id="lx-arch">Arch Linux</h3>
+          <p data-i18n="lx.archText">For Arch and distributions based on it.</p>
+          <a class="btn btn-main btn-mid arch-pkg" href="https://github.com/GandalfDark/geniusclip-releases/releases/latest">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 4.5v10M8 10.5l4 4 4-4M5 16.5v1a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2v-1" /></svg>
+            <span><span data-i18n="lx.archBtn">Download package</span><span class="arch-size" hidden></span></span>
+          </a>
+          <div class="step">
+            <p data-i18n="lx.archRun">Then run this in the folder with the file:</p>
+            <div class="code">
+              <pre><code>sudo pacman -U <span class="arch-file">geniusclip-*-x86_64.pkg.tar.zst</span></code></pre>
+              <button class="btn btn-quiet btn-icon code-copy" type="button" aria-label="Copy" data-i18n-label="lx.copy">
+                <svg class="i-copy" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 9h10v10H9zM15 9V5H5v10h4" /></svg>
+                <svg class="i-done" viewBox="0 0 24 24" aria-hidden="true"><path d="M5.5 12.5l4.5 4.5 8.5-10" /></svg>
+              </button>
+            </div>
+          </div>
+        </section>
+        <section aria-labelledby="lx-nix">
+          <h3 id="lx-nix">NixOS</h3>
+          <p data-i18n="lx.nixText">Installed as a flake. It builds from source, so the first time takes a while.</p>
+          <div class="step">
+            <p data-i18n="lx.nixInput">In flake.nix, under inputs:</p>
+            <div class="code">
+              <pre><code>geniusclip.url = "github:GandalfDark/geniusclip";</code></pre>
+              <button class="btn btn-quiet btn-icon code-copy" type="button" aria-label="Copy" data-i18n-label="lx.copy">
+                <svg class="i-copy" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 9h10v10H9zM15 9V5H5v10h4" /></svg>
+                <svg class="i-done" viewBox="0 0 24 24" aria-hidden="true"><path d="M5.5 12.5l4.5 4.5 8.5-10" /></svg>
+              </button>
+            </div>
+          </div>
+          <div class="step">
+            <p data-i18n="lx.nixModule">In the system's modules:</p>
+            <div class="code">
+              <pre><code>inputs.geniusclip.nixosModules.default
+{ programs.geniusclip.enable = true; }</code></pre>
+              <button class="btn btn-quiet btn-icon code-copy" type="button" aria-label="Copy" data-i18n-label="lx.copy">
+                <svg class="i-copy" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 9h10v10H9zM15 9V5H5v10h4" /></svg>
+                <svg class="i-done" viewBox="0 0 24 24" aria-hidden="true"><path d="M5.5 12.5l4.5 4.5 8.5-10" /></svg>
+              </button>
+            </div>
+          </div>
+          <div class="step">
+            <p data-i18n="lx.nixTry">Or try it without installing:</p>
+            <div class="code">
+              <pre><code>nix run github:GandalfDark/geniusclip</code></pre>
+              <button class="btn btn-quiet btn-icon code-copy" type="button" aria-label="Copy" data-i18n-label="lx.copy">
+                <svg class="i-copy" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 9h10v10H9zM15 9V5H5v10h4" /></svg>
+                <svg class="i-done" viewBox="0 0 24 24" aria-hidden="true"><path d="M5.5 12.5l4.5 4.5 8.5-10" /></svg>
+              </button>
+            </div>
+          </div>
+        </section>
+      </div>
+      <div class="lx-foot">
+        <p data-i18n="lx.note">This is a beta and it has hardly been tested on real PCs yet. The in-game menu and on-screen stats aren't there yet.</p>
+        <p class="lx-links">
+          <a href="https://github.com/GandalfDark/geniusclip#linux" data-i18n="lx.more">Hotkeys and details on GitHub</a>
+          <a href="https://github.com/GandalfDark/geniusclip/issues" data-i18n="lx.report">Report a problem</a>
+        </p>
+      </div>
+      <p class="sr lx-live" aria-live="polite"></p>
     </div>
   </dialog>
 

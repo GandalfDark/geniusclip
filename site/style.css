@@ -243,6 +243,30 @@ kbd {
 .btn-main:active {
   transform: translateY(1px);
 }
+/* The second download button: the same size, outlined. */
+.btn-line {
+  background: transparent;
+  color: var(--text);
+  border: 1px solid var(--line-2);
+}
+.btn-line:hover {
+  background: var(--hover);
+}
+.btn-mid {
+  height: 40px;
+  padding: 0 16px 0 13px;
+  font-size: 15px;
+}
+.beta {
+  padding: 0 7px;
+  font-size: 12px;
+  font-weight: 550;
+  line-height: 20px;
+  letter-spacing: 0;
+  color: var(--text-2);
+  background: var(--hover);
+  border-radius: 6px;
+}
 .btn-quiet {
   height: 36px;
   padding: 0 12px;
@@ -432,6 +456,9 @@ h1 .muted {
   color: var(--text-2);
 }
 .cta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
   margin: 30px 0 0;
 }
 
@@ -817,6 +844,134 @@ figcaption b {
   }
 }
 
+/* ------------------------------------------------- "Download for Linux" */
+
+.linux {
+  width: calc(100% - 32px);
+  max-width: 900px;
+  max-height: calc(100dvh - 32px);
+  padding: 0;
+  overflow: auto;
+  overscroll-behavior: contain;
+  background: var(--panel);
+  color: var(--text);
+  border: 1px solid var(--line-2);
+  border-radius: var(--r-lg);
+}
+.linux::backdrop {
+  background: rgb(10 10 12 / 0.75);
+}
+.lx {
+  padding: 18px 24px 22px;
+}
+.lx-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+}
+.lx-top h2 {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 10px;
+  font-size: 21px;
+  line-height: 1.3;
+  letter-spacing: -0.015em;
+}
+.lx-cols {
+  display: grid;
+  grid-template-columns: minmax(0, 3fr) minmax(0, 4fr);
+  gap: 28px;
+  margin-top: 16px;
+}
+.lx section + section {
+  padding-left: 28px;
+  border-left: 1px solid var(--line);
+}
+.lx p {
+  margin: 4px 0 0;
+  font-size: 15px;
+  line-height: 1.5;
+  color: var(--text-2);
+}
+.arch-pkg {
+  margin-top: 14px;
+}
+.step {
+  margin-top: 16px;
+}
+.code {
+  display: flex;
+  align-items: flex-start;
+  gap: 4px;
+  margin-top: 6px;
+  padding: 4px 4px 4px 12px;
+  background: var(--bg);
+  border: 1px solid var(--line);
+  border-radius: var(--r);
+}
+.code pre {
+  flex: 1;
+  min-width: 0;
+  margin: 0;
+  padding: 5px 0;
+  font-family: var(--mono);
+  font-size: 12.5px;
+  line-height: 20px;
+  color: #c9c9d2;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.code code {
+  font: inherit;
+}
+/* The long file name moves to the next line as a whole. */
+.arch-file {
+  display: inline-block;
+}
+.code-copy {
+  width: 30px;
+  height: 30px;
+  color: var(--text-2);
+  border: 0;
+  border-radius: 7px;
+}
+.code-copy:hover {
+  color: var(--text);
+}
+.code-copy .i-done,
+.code-copy.done .i-copy {
+  display: none;
+}
+.code-copy.done .i-done {
+  display: block;
+  color: var(--accent);
+}
+.lx-foot {
+  margin-top: 22px;
+  padding-top: 12px;
+  border-top: 1px solid var(--line);
+}
+.lx-links {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 2px 22px;
+}
+.sr {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+@media (prefers-reduced-motion: no-preference) {
+  .linux[open] {
+    animation: lb-in 0.16s ease-out;
+  }
+}
+
 /* ---------------------------------------------------------- responsive */
 
 @media (max-width: 1000px) {
@@ -835,6 +990,21 @@ figcaption b {
   .nav {
     column-gap: 18px;
     font-size: 14.5px;
+  }
+}
+@media (max-width: 700px) {
+  .lx {
+    padding: 14px 16px 18px;
+  }
+  .lx-cols {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 22px;
+  }
+  .lx section + section {
+    padding-left: 0;
+    padding-top: 20px;
+    border-left: 0;
+    border-top: 1px solid var(--line);
   }
 }
 @media (max-width: 860px) {
@@ -886,6 +1056,9 @@ figcaption b {
     font-size: 16.5px;
   }
   .btn-main {
+    width: 100%;
+  }
+  .btn-mid {
     width: 100%;
   }
   .facts,

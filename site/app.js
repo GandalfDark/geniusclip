@@ -26,6 +26,10 @@
   const $ = (s, el = document) => el.querySelector(s);
   const $$ = (s, el = document) => [...el.querySelectorAll(s)];
 
+  const ua = navigator.userAgent;
+  const onWindows = /Windows/i.test(ua) && !/Phone|Mobile/i.test(ua);
+  const onLinux = /X11;.*Linux/i.test(ua) && !/Android/i.test(ua);
+
   let lang = 'en';
   let dict = {};
   const t = (k) => dict[k] ?? k;
@@ -158,6 +162,8 @@
     const shot = e.state && e.state.shot;
     if (shot != null) openViewer(shot, true);
     else closeViewer();
+    if (e.state && e.state.linux) openLinux(true);
+    else if (lx.open) lx.close();
   });
   lb.addEventListener('close', () => {
     root.classList.remove('lb-open');
@@ -195,6 +201,56 @@
   }
   // A reload with the viewer's history entry current: start closed.
   if (history.state && history.state.shot != null) history.replaceState(null, '');
+
+  // -------------------------------------------------- "Download for Linux"
+
+  // The button opens a window with the Arch package and the NixOS flake; it
+  // has an address of its own (#linux) and closes like the viewer above.
+  // Without JS the button leads to the same instructions on GitHub.
+  const lx = $('.linux');
+
+  function openLinux(fromHistory = false) {
+    if (lx.open) return;
+    if (!fromHistory) history.pushState({ linux: true }, '', '#linux');
+    root.classList.add('lb-open');
+    lx.showModal();
+  }
+  lx.addEventListener('close', () => {
+    root.classList.remove('lb-open');
+    if (history.state && history.state.linux) history.back();
+  });
+  // The window's content covers all of it: a click on the dialog itself is
+  // a click beside it.
+  lx.addEventListener('click', (e) => e.target === lx && lx.close());
+  $('.lx-close', lx).addEventListener('click', () => lx.close());
+  const linuxClick = (e) => {
+    if (e.button !== 0 || e.ctrlKey || e.metaKey || e.shiftKey || e.altKey) return;
+    e.preventDefault();
+    openLinux();
+  };
+  $('.linux-link').addEventListener('click', linuxClick);
+
+  for (const b of $$('.code-copy', lx)) {
+    let timer;
+    b.addEventListener('click', async () => {
+      const text = $('pre', b.parentElement);
+      const live = $('.lx-live', lx);
+      try {
+        await navigator.clipboard.writeText(text.textContent);
+      } catch {
+        // No clipboard access: select the text for Ctrl+C.
+        getSelection().selectAllChildren(text);
+        return;
+      }
+      b.classList.add('done');
+      live.textContent = t('lx.copied');
+      clearTimeout(timer);
+      timer = setTimeout(() => {
+        b.classList.remove('done');
+        live.textContent = '';
+      }, 1600);
+    });
+  }
 
   // ---------------------------------------------------------- language menu
 
@@ -264,15 +320,27 @@
 
   async function renderMeta() {
     const list = (await releases) || [];
-    const latest = list.find((r) => !r.draft && !r.prerelease);
-    const asset = latest?.assets?.find((a) => a.name === 'GeniusClip-Setup.exe');
+    const stable = list.filter((r) => !r.draft && !r.prerelease);
+    const latest = stable[0];
     if (!latest) return;
+    const mb = (a) => `${num(a.size / 1048576, { maximumFractionDigits: 0 })} ${t('unit.mb')}`;
+    // The Arch package has the version in its name; a release can come
+    // without one, then it's the last one that has it.
+    const pkg = stable.flatMap((r) => r.assets || []).find((a) => /^geniusclip-[\w.-]+-x86_64\.pkg\.tar\.zst$/.test(a.name));
+    if (pkg) {
+      $('.arch-pkg').href = pkg.browser_download_url;
+      $('.arch-file').textContent = pkg.name;
+      const pkgSize = $('.arch-size');
+      pkgSize.textContent = `, ${mb(pkg)}`;
+      pkgSize.hidden = false;
+    }
+    const asset = onLinux ? pkg : latest.assets?.find((a) => a.name === 'GeniusClip-Setup.exe');
     const ver = $('.m-version');
     ver.textContent = latest.tag_name;
     ver.hidden = false;
     if (!asset) return;
     const size = $('.m-size');
-    size.textContent = `${num(asset.size / 1048576, { maximumFractionDigits: 0 })} ${t('unit.mb')}`;
+    size.textContent = mb(asset);
     size.hidden = false;
   }
 
@@ -342,10 +410,19 @@
 
   // ---------------------------------------------------------- odds and ends
 
+  // On Linux its button comes first, and the one in the top bar opens the
+  // same window.
+  if (onLinux) {
+    const win = $('.cta .download-link');
+    const linux = $('.linux-link');
+    linux.after(win);
+    linux.classList.remove('btn-line');
+    win.classList.add('btn-line');
+    $('.top-dl').addEventListener('click', linuxClick);
+  }
+
   // Phones and Macs can't run it: say so, and offer to copy the link.
-  const ua = navigator.userAgent;
-  const onWindows = /Windows/i.test(ua) && !/Phone|Mobile/i.test(ua);
-  if (!onWindows) {
+  if (!onWindows && !onLinux) {
     $('.mobile-note').hidden = false;
     $('.copy-link').addEventListener('click', async (e) => {
       const b = e.currentTarget;
@@ -360,4 +437,10 @@
   const first = root.dataset.lang in LANGS ? root.dataset.lang : 'en';
   showShots(first);
   setLang(first);
+
+  // A link to #linux, or a reload with the window open.
+  if (location.hash === '#linux') {
+    history.replaceState(null, '', location.pathname + location.search);
+    openLinux();
+  }
 })();
