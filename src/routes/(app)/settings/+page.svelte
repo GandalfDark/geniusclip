@@ -594,7 +594,7 @@
           <Switch checked={s.overlay.enabled} onchange={(v) => app.change((x) => (x.overlay.enabled = v))} />
         </Row>
         {#if s.overlay.enabled}
-          <Row label={app.t(app.linux ? 'set.preview' : 'set.corner')}>
+          <Row label={app.t(app.linux ? 'set.overlay' : 'set.corner')}>
             <!-- On Linux the desktop shows them, where it shows all others. -->
             <div class="corners" hidden={app.linux}>
               {#each ['top-left', 'top-right', 'bottom-left', 'bottom-right'] as const as c}

@@ -152,18 +152,25 @@ fn codec_name(codec: Codec) -> &'static str {
     }
 }
 
-fn in_path(name: &str) -> Option<PathBuf> {
-    std::env::split_paths(&std::env::var_os("PATH")?).map(|d| d.join(name)).find(|p| p.is_file())
+/// Every program of this name in PATH, in its order.
+fn in_path(name: &str) -> Vec<PathBuf> {
+    let path = std::env::var_os("PATH").unwrap_or_default();
+    std::env::split_paths(&path).map(|d| d.join(name)).filter(|p| p.is_file()).collect()
 }
 
-/// `gsr-kms-server` has its capability (packages set it when installing;
-/// NixOS has a wrapper with it) or runs as root.
+/// A `gsr-kms-server` that may read the screen: packages give it the right
+/// when they install it; on NixOS the one in the recorder's own package has
+/// none, and a wrapper elsewhere has it.
 fn helper_allowed() -> bool {
+    let beside = in_path("gpu-screen-recorder").into_iter().filter_map(|p| Some(p.canonicalize().ok()?.with_file_name("gsr-kms-server")));
+    let wrapper = PathBuf::from("/run/wrappers/bin/gsr-kms-server");
+    beside.chain(in_path("gsr-kms-server")).chain([wrapper]).any(|p| may_read_screen(&p))
+}
+
+/// The file has a capability, or runs as root.
+fn may_read_screen(path: &Path) -> bool {
     use std::os::unix::ffi::OsStrExt;
     use std::os::unix::fs::{MetadataExt, PermissionsExt};
-    // The recorder looks beside itself first, then in PATH.
-    let beside = in_path("gpu-screen-recorder").and_then(|p| p.canonicalize().ok()).map(|p| p.with_file_name("gsr-kms-server")).filter(|p| p.is_file());
-    let Some(path) = beside.or_else(|| in_path("gsr-kms-server")) else { return false };
     if path.metadata().is_ok_and(|m| m.uid() == 0 && m.permissions().mode() & 0o4000 != 0) {
         return true;
     }
