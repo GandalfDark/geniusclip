@@ -155,6 +155,14 @@ export interface WhatsNew {
 }
 
 /** Free space on the clips folder's drive. */
+/** Why a folder can't be saved to: Windows' Controlled folder access, no
+ *  permission, or the folder (its drive) is gone. */
+export interface FolderTrouble {
+  screenshots: boolean;
+  path: string;
+  trouble: 'protected' | 'read-only' | 'missing';
+}
+
 export interface DiskSpace {
   /** "C:" */
   drive: string;

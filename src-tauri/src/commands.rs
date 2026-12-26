@@ -35,6 +35,10 @@ pub mod code {
     pub const TRIM_FAILED: &str = "err.trim-failed";
     /// The clips or screenshots folder can't be created (drive gone, no access).
     pub const FOLDER_UNAVAILABLE: &str = "err.folder-unavailable";
+    /// Windows' Controlled folder access keeps the app out of the folder.
+    pub const FOLDER_PROTECTED: &str = "err.folder-protected";
+    /// No permission to write to the folder.
+    pub const FOLDER_READ_ONLY: &str = "err.folder-read-only";
     /// The settings were applied but could not be written to disk.
     pub const SETTINGS_NOT_SAVED: &str = "err.settings-not-saved";
 }
@@ -186,11 +190,16 @@ fn apply_settings(app: &AppHandle, settings: Settings) -> CmdResult<Settings> {
     let st = app.state::<AppState>();
     let mut new = settings;
     new.validate(app);
-    for d in [&new.clips_dir, &new.screenshots_dir] {
-        std::fs::create_dir_all(d).map_err(|e| {
-            log::warn!("media folder {}: {e}", d.display());
-            code::FOLDER_UNAVAILABLE.to_string()
-        })?;
+    // Only a newly picked folder: one that went bad must not keep every
+    // other setting (the other folder included) from being changed.
+    let (clips, shots) = {
+        let cur = st.settings.read();
+        (cur.clips_dir.clone(), cur.screenshots_dir.clone())
+    };
+    for (d, before) in [(&new.clips_dir, clips), (&new.screenshots_dir, shots)] {
+        if *d != before {
+            crate::folders::check(d).map_err(|t| t.code().to_string())?;
+        }
     }
     // The UI sends whole snapshots, debounced: values the backend owns may
     // have changed since it took one, so those come from the current state.
@@ -579,6 +588,22 @@ pub async fn disk_space(app: AppHandle) -> CmdResult<crate::disk::DiskSpace> {
         crate::disk::space(&settings).map_err(err)
     })
     .await?
+}
+
+/// The clips and screenshots folders that can't be saved to, and why.
+#[tauri::command]
+pub async fn folder_troubles(app: AppHandle) -> CmdResult<Vec<crate::folders::FolderTrouble>> {
+    blocking(move || {
+        let settings = app.state::<AppState>().settings.read().clone();
+        crate::folders::troubles(&settings)
+    })
+    .await
+}
+
+/// Windows Security, where an app is let through Controlled folder access.
+#[tauri::command]
+pub fn open_folder_protection() -> CmdResult<()> {
+    tauri_plugin_opener::open_url("windowsdefender://ransomwareprotection", None::<&str>).map_err(err)
 }
 
 /// Hides the "what's new" notes of the installed update for good.

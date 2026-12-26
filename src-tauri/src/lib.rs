@@ -6,6 +6,7 @@ mod brand;
 mod commands;
 mod disk;
 mod dpi;
+mod folders;
 mod hotkeys;
 mod i18n;
 mod library;
@@ -272,9 +273,9 @@ fn on_engine_event(app: &AppHandle, e: EngineEvent) {
         EngineEvent::RecordingSaved { path } => media_saved(app, path, library::Kind::Recording, 0.0),
         EngineEvent::ScreenshotSaved { path } => media_saved(app, path, library::Kind::Screenshot, 0.0),
         EngineEvent::RecordingStarted { .. } => overlay::toast(app, Toast::simple("recording-start")),
-        EngineEvent::ClipFailed { error } | EngineEvent::RecordingFailed { error } | EngineEvent::ScreenshotFailed { error } => {
-            overlay::toast(app, Toast::error(error))
-        }
+        EngineEvent::ClipFailed { error } => actions::save_failed(app, library::Kind::Clip, error),
+        EngineEvent::RecordingFailed { error } => actions::save_failed(app, library::Kind::Recording, error),
+        EngineEvent::ScreenshotFailed { error } => actions::save_failed(app, library::Kind::Screenshot, error),
         EngineEvent::Error { message } => log::warn!("engine: {message}"),
         EngineEvent::Status(_) => {}
     }
@@ -304,8 +305,10 @@ pub fn run() {
         .setup(|app| {
             let handle = app.handle().clone();
             let settings = Settings::load(&handle);
-            let _ = std::fs::create_dir_all(&settings.clips_dir);
-            let _ = std::fs::create_dir_all(&settings.screenshots_dir);
+            // Off the UI thread: a sleeping or network drive takes seconds.
+            // What it finds goes to the log now and to Home when it opens.
+            let s = settings.clone();
+            std::thread::spawn(move || folders::troubles(&s));
             let library = Library::new(&app.path().app_data_dir()?, &app.path().app_cache_dir()?);
 
             let h = handle.clone();
@@ -388,6 +391,8 @@ pub fn run() {
             commands::media_codec,
             commands::clip_tracks,
             commands::open_codec_store,
+            commands::folder_troubles,
+            commands::open_folder_protection,
             commands::grant_perf_access,
             commands::open_path,
             commands::reveal_path,

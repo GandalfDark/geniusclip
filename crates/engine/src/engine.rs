@@ -753,7 +753,7 @@ impl Engine {
                 Some(rx) => rx.recv_timeout(Duration::from_secs(3)).map_err(|_| anyhow!("capture timed out")).and_then(|r| r),
                 None => capture_once(monitor.as_deref()),
             };
-            let res = shot.map(Shot::upright).and_then(|s| media::save_png_bgra(&path, s.width, s.height, s.pitch, &s.data));
+            let res = shot.map(Shot::upright).and_then(|s| media::save_png_bgra(&path, s.width, s.height, s.pitch, &s.data).with_context(|| format!("write {}", path.display())));
             match res {
                 Ok(()) => events(EngineEvent::ScreenshotSaved { path }),
                 Err(e) => events(EngineEvent::ScreenshotFailed { error: format!("{e:#}") }),

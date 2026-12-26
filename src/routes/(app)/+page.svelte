@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { goto } from '$app/navigation';
   import Icon from '$lib/components/Icon.svelte';
   import Switch from '$lib/components/Switch.svelte';
   import Keys from '$lib/components/Keys.svelte';
@@ -14,7 +15,7 @@
   import { app } from '$lib/app.svelte';
   import { bytes, duration, hotkeyParts, releaseNotes } from '$lib/format';
   import { readyLine, type TKey } from '$lib/i18n';
-  import type { DiskSpace, MediaEntry } from '$lib/types';
+  import type { DiskSpace, FolderTrouble, MediaEntry } from '$lib/types';
 
   let s = $derived(app.settings!);
   let st = $derived(app.status);
@@ -58,7 +59,16 @@
     } catch {
       /* keep the last answer */
     }
+    // Folders that can't be saved to (Windows' Controlled folder access...).
+    try {
+      const f = await api.folderTroubles();
+      if (seq === diskSeq) folders = f;
+    } catch {
+      /* the same */
+    }
   }
+  let folders = $state<FolderTrouble[]>([]);
+  const folderNote = { protected: 'home.folderProtected', 'read-only': 'home.folderReadOnly', missing: 'home.folderMissing' } as const;
   onMount(() => {
     checkDisk();
     // Focus: back from a game; visible: shown again from the tray.
@@ -178,6 +188,17 @@
 
   <!-- Warnings first (saving is at risk), then news. -->
   <div class="notes">
+    {#each folders as f (f.path)}
+      <div class="note panel warnnote" in:rise={{ y: 6 }} out:leave>
+        <Icon name="alert" size={18} />
+        <span>{app.t(folderNote[f.trouble], { path: f.path })}</span>
+        <span class="grow"></span>
+        {#if f.trouble === 'protected'}
+          <button class="btn sm" onclick={() => api.openFolderProtection()}>{app.t('folder.allow')}</button>
+        {/if}
+        <button class="btn sm" onclick={() => goto('/settings#folders')}>{app.t('folder.pick')}</button>
+      </div>
+    {/each}
     {#if disk?.low}
       <div class="note panel warnnote" in:rise={{ y: 6 }} out:leave>
         <Icon name="alert" size={18} />

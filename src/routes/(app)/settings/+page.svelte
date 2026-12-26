@@ -18,7 +18,7 @@
   import { ACCENTS } from '$lib/accents';
   import { LANGS, LOCALES } from '$lib/i18n';
   import { bytes, matchedFps } from '$lib/format';
-  import type { Estimate, Hotkeys, AutoStatus, AutoGameStatus, PerfAccess } from '$lib/types';
+  import type { FolderTrouble, Estimate, Hotkeys, AutoStatus, AutoGameStatus, PerfAccess } from '$lib/types';
   import type { TKey } from '$lib/i18n';
 
   let s = $derived(app.settings!);
@@ -177,6 +177,17 @@
     if (typeof dir === 'string') app.change((x) => (x[which] = dir), 0);
   }
 
+  // Folders that can't be saved to; asked again after a change, and on
+  // coming back from Windows Security.
+  let troubles = $state.raw<FolderTrouble[]>([]);
+  const checkFolders = () => api.folderTroubles().then((f) => (troubles = f)).catch(() => {});
+  $effect(() => {
+    s.clipsDir;
+    s.screenshotsDir;
+    checkFolders();
+  });
+  const folderWarn = { protected: 'folder.protectedHint', 'read-only': 'err.folder-read-only', missing: 'err.folder-unavailable' } as const;
+
   // A found update shows up right here (and on Home).
   let updating = $state(false);
   async function installUpdate() {
@@ -265,6 +276,7 @@
   const shortOptions = [10, 15, 30, 60];
 </script>
 
+<svelte:window onfocus={checkFolders} />
 <div class="layout">
   <aside class="subnav">
     {#each sections as sec}
@@ -525,6 +537,16 @@
             <button class="btn sm" onclick={() => api.openMediaDir(k === 'screenshotsDir')}>{app.t('set.open')}</button>
             <button class="btn sm" onclick={() => pickDir(k)}>{app.t('set.change')}</button>
           </Row>
+          {@const trouble = troubles.find((f) => f.path === s[k])?.trouble}
+          {#if trouble}
+            <div class="memwarn">
+              <Icon name="alert" size={16} />
+              <span>{app.t(folderWarn[trouble])}</span>
+              {#if trouble === 'protected'}
+                <button class="btn sm" onclick={() => api.openFolderProtection()}>{app.t('folder.allow')}</button>
+              {/if}
+            </div>
+          {/if}
         {/each}
         <Row label={app.t('set.sortByGame')}>
           <Switch checked={s.sortByGame} onchange={(v) => app.change((x) => (x.sortByGame = v))} />

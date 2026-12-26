@@ -414,6 +414,13 @@ export function installMock() {
           return;
         case "media_codec":
           return new URLSearchParams(location.search).get("codec") ?? "h264";
+        // ?folders=protected|read-only|missing: the clips folder can't be saved to.
+        case "folder_troubles": {
+          const trouble = new URLSearchParams(location.search).get("folders");
+          return trouble ? [{ screenshots: false, path: settings.clipsDir, trouble }] : [];
+        }
+        case "open_folder_protection":
+          return;
         case "open_codec_store":
           return;
         case "set_perf_overlay":

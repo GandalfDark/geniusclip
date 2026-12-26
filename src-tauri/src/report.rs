@@ -195,7 +195,7 @@ fn reg_string(key: &str, value: &str) -> Option<String> {
     Some(String::from_utf16_lossy(&buf[..len]).trim().to_string()).filter(|s| !s.is_empty())
 }
 
-fn reg_dword(key: &str, value: &str) -> Option<u32> {
+pub(crate) fn reg_dword(key: &str, value: &str) -> Option<u32> {
     use windows::Win32::Foundation::ERROR_SUCCESS;
     use windows::Win32::System::Registry::{RegGetValueW, HKEY_LOCAL_MACHINE, RRF_RT_REG_DWORD};
     let mut v = 0u32;

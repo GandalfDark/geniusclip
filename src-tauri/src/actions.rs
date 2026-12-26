@@ -5,6 +5,7 @@ use crate::library::Kind;
 use crate::overlay::{self, Toast};
 use crate::settings::Settings;
 use crate::state::AppState;
+use anyhow::Context;
 use geniusclip_engine::game::{self, AppInfo};
 use parking_lot::Mutex;
 use std::path::{Path, PathBuf};
@@ -71,14 +72,29 @@ fn target_path(settings: &Settings, root: &Path, game: &AppInfo, suffix: &str, e
 
 fn ensure_dir(p: &Path) -> anyhow::Result<()> {
     if let Some(d) = p.parent() {
-        std::fs::create_dir_all(d)?;
+        std::fs::create_dir_all(d).with_context(|| format!("create folder {}", d.display()))?;
     }
     Ok(())
 }
 
 fn fail(app: &AppHandle, e: impl std::fmt::Display) {
-    log::warn!("action failed: {e}");
+    log::warn!("action failed: {e:#}");
     overlay::toast(app, Toast::error(&e.to_string()));
+}
+
+/// A clip, recording or screenshot that wasn't saved. When its folder is the
+/// reason, the toast says so: the system's own message can be a plain "file
+/// not found" (see `folders`).
+pub fn save_failed(app: &AppHandle, kind: Kind, error: &str) {
+    log::warn!("{kind:?} not saved: {error}");
+    let toast = match crate::folders::trouble_of(app, kind == Kind::Screenshot) {
+        Some(trouble) => {
+            let lang = app.state::<AppState>().settings.read().lang();
+            Toast { title: Some(t(lang, "ov.not-saved").into()), sub: Some(t(lang, trouble.code()).into()), ..Toast::error(error) }
+        }
+        None => Toast::error(error),
+    };
+    overlay::toast(app, toast);
 }
 
 pub fn save_clip(app: &AppHandle) {
@@ -128,7 +144,7 @@ fn save(app: &AppHandle, seconds: Option<u32>, quiet: bool) {
     match res {
         Ok(geniusclip_engine::SaveOutcome::Started) => {}
         Ok(geniusclip_engine::SaveOutcome::NothingNew) => say("already-saved"),
-        Err(e) => fail(app, e),
+        Err(e) => save_failed(app, Kind::Clip, &format!("{e:#}")),
     }
 }
 
@@ -196,7 +212,7 @@ pub fn screenshot(app: &AppHandle) {
         st.engine.screenshot(path.clone())
     });
     if let Err(e) = res {
-        fail(app, e);
+        save_failed(app, Kind::Screenshot, &format!("{e:#}"));
     }
 }
 
@@ -214,7 +230,7 @@ pub fn toggle_recording(app: &AppHandle) {
         })
     };
     if let Err(e) = res {
-        fail(app, e);
+        save_failed(app, Kind::Recording, &format!("{e:#}"));
     }
     crate::tray::refresh(app);
 }
