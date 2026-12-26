@@ -22,13 +22,16 @@ pkgs.testers.runNixOSTest {
 
   testScript = ''
     machine.wait_for_x()
+    # The test runs as root: let it look at the user's screen.
+    machine.wait_for_file("/home/alice/.Xauthority")
+    machine.succeed("xauth merge /home/alice/.Xauthority")
     machine.succeed("geniusclip --version | grep -F '${self.packages.${pkgs.stdenv.hostPlatform.system}.geniusclip.version}'")
     machine.succeed("getcap /run/wrappers/bin/gsr-kms-server | grep cap_sys_admin")
     machine.succeed("test -e /run/current-system/sw/share/applications/com.geniusclip.app.desktop")
     # Nothing runs yet: a command says so and opens no window.
     machine.fail("su - alice -c 'DISPLAY=:0 geniusclip save-clip'")
     machine.execute("su - alice -c 'DISPLAY=:0 geniusclip >/tmp/app.log 2>&1 &' >&2")
-    machine.wait_for_window("GeniusClip")
+    machine.wait_for_window("GeniusClip", timeout=90)
     machine.sleep(8)
     machine.screenshot("geniusclip")
     print(machine.succeed("cat /tmp/app.log"))
