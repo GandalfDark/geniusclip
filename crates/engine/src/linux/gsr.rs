@@ -74,7 +74,6 @@ pub struct Info {
     /// "nvidia", "amd", "intel"
     pub vendor: String,
     pub codecs: Vec<String>,
-    pub capture: Vec<String>,
 }
 
 fn parse_info(text: &str) -> Info {
@@ -92,7 +91,6 @@ fn parse_info(text: &str) -> Info {
             ("system_info", "gsr_version") => info.version = value.into(),
             ("gpu_info", "vendor") => info.vendor = value.into(),
             ("video_codecs", _) => info.codecs.push(key.into()),
-            ("capture_options", _) => info.capture.push(key.into()),
             _ => {}
         }
     }
@@ -108,7 +106,7 @@ pub fn info() -> Result<Info> {
     if i.version.is_empty() && i.codecs.is_empty() {
         bail!("gpu-screen-recorder reports nothing about this PC");
     }
-    log::info!("gpu-screen-recorder {}: {:?} GPU, {}, app audio {}, codecs {:?}, capture {:?}", i.version, i.vendor, if i.wayland { "Wayland" } else { "X11" }, i.app_audio, i.codecs, i.capture);
+    log::info!("gpu-screen-recorder {}: {:?} GPU, {}, app audio {}, codecs {:?}", i.version, i.vendor, if i.wayland { "Wayland" } else { "X11" }, i.app_audio, i.codecs);
     Ok(INFO.get_or_init(|| i).clone())
 }
 
@@ -182,16 +180,44 @@ fn parse_monitors(text: &str) -> Vec<(String, u32, u32)> {
     text.lines()
         .filter_map(|l| {
             let (name, size) = l.trim().split_once('|')?;
+            // Cameras are listed too: "/dev/video0|1280x720@30hz|mjpeg".
+            if name.starts_with('/') {
+                return None;
+            }
             let (w, h) = size.split('|').next()?.split_once('x')?;
             Some((name.to_string(), w.parse().ok()?, h.parse().ok()?))
         })
         .collect()
 }
 
+/// What can be captured right now. Asked for every start: monitors come and
+/// go, and the desktop's screen sharing may not be up yet at login.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Sources {
+    pub monitors: Vec<(String, u32, u32)>,
+    pub portal: bool,
+}
+
+pub fn sources() -> Result<Sources> {
+    let text = query(&["--list-capture-options"])?;
+    let mut s = parse_sources(&text);
+    // On X11 with NVIDIA the options name only "screen".
+    if s.monitors.is_empty() {
+        s.monitors = parse_monitors(&query(&["--list-monitors"]).unwrap_or_default());
+    }
+    Ok(s)
+}
+
+fn parse_sources(text: &str) -> Sources {
+    Sources { monitors: parse_monitors(text), portal: text.lines().any(|l| l.trim() == PORTAL) }
+}
+
 /// The monitors, and on Wayland the desktop's own picker (`PORTAL`).
 pub fn list_monitors() -> Result<Vec<MonitorInfo>> {
     let info = info()?;
-    let mut mons: Vec<MonitorInfo> = parse_monitors(&query(&["--list-monitors"])?)
+    let sources = sources()?;
+    let mut mons: Vec<MonitorInfo> = sources
+        .monitors
         .into_iter()
         .enumerate()
         .map(|(i, (name, width, height))| MonitorInfo {
@@ -209,7 +235,7 @@ pub fn list_monitors() -> Result<Vec<MonitorInfo>> {
             refresh_hz: 0.0,
         })
         .collect();
-    if info.capture.iter().any(|c| c == PORTAL) {
+    if sources.portal {
         let (width, height) = mons.first().map_or((1920, 1080), |m| (m.width, m.height));
         mons.push(MonitorInfo { id: PORTAL.into(), name: PORTAL.into(), width, height, primary: mons.is_empty(), x: 0, y: 0, hdr: false, adapter: info.vendor.to_uppercase(), vendor_id: info.vendor_id(), refresh_hz: 0.0 });
     }
@@ -257,15 +283,43 @@ pub fn has_hw_encoder() -> bool {
 }
 
 /// What to capture for the setting: a monitor's name, "screen" (the first
-/// one) or the portal.
-pub fn source(cfg: &EngineConfig, info: &Info) -> String {
-    let portal = info.capture.iter().any(|c| c == PORTAL);
+/// one) or the portal; and its size.
+pub fn source(cfg: &EngineConfig, info: &Info, there: &Sources) -> (String, (u32, u32)) {
+    let first = there.monitors.first().map_or((1920, 1080), |m| (m.1, m.2));
     match cfg.monitor.as_deref() {
+        Some(PORTAL) => (PORTAL.into(), first),
         // A monitor that isn't there now (unplugged): the first one.
-        Some(m) if m == PORTAL || info.capture.iter().any(|c| c == m) => m.into(),
-        _ if portal && !info.captures_monitors() => PORTAL.into(),
-        _ => "screen".into(),
+        Some(id) if there.monitors.iter().any(|m| m.0 == id) => {
+            let size = there.monitors.iter().find(|m| m.0 == id).map_or(first, |m| (m.1, m.2));
+            (id.into(), size)
+        }
+        _ if there.portal && !info.captures_monitors() => (PORTAL.into(), first),
+        _ => ("screen".into(), first),
     }
+}
+
+/// Leaves out sound devices that aren't there: the recorder would refuse to
+/// start over one (a headset that was unplugged, a PC without a microphone).
+pub fn drop_missing_devices(cfg: &mut EngineConfig) {
+    let Ok(text) = query(&["--list-audio-devices"]) else { return };
+    fit_devices(cfg, &parse_devices(&text, false), &parse_devices(&text, true));
+}
+
+fn fit_devices(cfg: &mut EngineConfig, outputs: &[AudioDevice], inputs: &[AudioDevice]) {
+    let fit = |on: &mut bool, picked: &mut Option<String>, there: &[AudioDevice], what: &str| {
+        if !*on {
+            return;
+        }
+        if there.is_empty() {
+            log::warn!("no {what}: recording without it");
+            *on = false;
+        } else if picked.as_ref().is_some_and(|id| !there.iter().any(|d| d.id == *id)) {
+            log::warn!("the {what} picked isn't there: using the default one");
+            *picked = None;
+        }
+    };
+    fit(&mut cfg.system_audio, &mut cfg.system_device, outputs, "sound output");
+    fit(&mut cfg.mic, &mut cfg.mic_device, inputs, "microphone");
 }
 
 /// The recorder's audio arguments, one track each.
@@ -369,7 +423,6 @@ mod tests {
         let i = parse_info(INFO);
         assert_eq!((i.version.as_str(), i.wayland, i.app_audio, i.vendor.as_str()), ("6.2.4", true, true, "amd"));
         assert!(i.encodes(Codec::Hevc) && !i.encodes(Codec::Av1));
-        assert_eq!(i.capture, ["DP-1", "region", "portal"]);
         assert!(i.check_version().is_ok());
         assert!(Info { version: "5.13.8".into(), ..i }.check_version().is_err());
     }
@@ -382,6 +435,28 @@ mod tests {
         assert_eq!((out.len(), out[0].name.as_str(), out[0].bluetooth), (1, "Speakers", false));
         let mic = parse_devices(text, true);
         assert_eq!((mic.len(), mic[0].id.as_str(), mic[0].bluetooth), (1, "bluez_input.AA", true));
+    }
+
+    #[test]
+    fn what_is_captured() {
+        let info = parse_info(INFO);
+        let there = parse_sources("DP-1|2560x1440\nHDMI-A-1|1920x1080\nregion\n/dev/video0|1280x720@30hz|mjpeg\nportal\n");
+        assert_eq!((there.monitors.len(), there.portal), (2, true));
+        let pick = |m: Option<&str>| source(&EngineConfig { monitor: m.map(String::from), ..Default::default() }, &info, &there);
+        assert_eq!(pick(Some("HDMI-A-1")), ("HDMI-A-1".into(), (1920, 1080)));
+        assert_eq!(pick(Some(PORTAL)).0, PORTAL);
+        // An unplugged one: whatever no choice would give.
+        assert_eq!(pick(Some("DP-9")), pick(None));
+    }
+
+    #[test]
+    fn missing_devices_are_left_out() {
+        let dev = |id: &str| AudioDevice { id: id.into(), name: id.into(), is_default: false, bluetooth: false };
+        let mut cfg = EngineConfig { mic_device: Some("headset".into()), system_device: Some("tv".into()), ..Default::default() };
+        fit_devices(&mut cfg, &[dev("tv")], &[dev("webcam")]);
+        assert_eq!((cfg.system_device.as_deref(), cfg.mic, cfg.mic_device.as_deref()), (Some("tv"), true, None));
+        fit_devices(&mut cfg, &[dev("tv")], &[]);
+        assert!(cfg.system_audio && !cfg.mic);
     }
 
     #[test]

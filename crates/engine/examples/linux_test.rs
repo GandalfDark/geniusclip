@@ -63,6 +63,24 @@ fn main() -> anyhow::Result<()> {
     std::thread::sleep(Duration::from_secs(4));
     engine.stop_recording()?;
     next("recording alone");
+    // A microphone that isn't there must not stop the capture; two saves at
+    // once both come out; turning the replay off doesn't lose them.
+    engine.configure(EngineConfig { mic_device: Some("unplugged".into()), ..cfg.clone() }, 60)?;
+    engine.set_replay_enabled(true)?;
+    let t = Instant::now();
+    while !engine.status().running && t.elapsed() < Duration::from_secs(15) {
+        std::thread::sleep(Duration::from_millis(100));
+    }
+    println!("without the microphone picked: capturing {}", engine.status().running);
+    std::thread::sleep(Duration::from_secs(5));
+    engine.save_replay(dir.join("twice-1.mp4"), None, "test".into(), false)?;
+    engine.save_replay(dir.join("twice-2.mp4"), Some(2), "test".into(), false)?;
+    let t = Instant::now();
+    engine.set_replay_enabled(false)?;
+    println!("replay off in {:.2} s", t.elapsed().as_secs_f32());
+    next("first of two, then replay off");
+    next("second of two");
+
     let peaks = std::sync::Arc::new(std::sync::Mutex::new((0f32, 0f32, 0)));
     let p = peaks.clone();
     engine.start_mic_monitor(move |e| match e {

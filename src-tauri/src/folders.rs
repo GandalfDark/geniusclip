@@ -114,8 +114,11 @@ fn check_cached(dir: &Path) -> Option<Trouble> {
 
 /// What keeps clips or screenshots from being saved, for the UI.
 pub fn troubles(settings: &Settings) -> Vec<FolderTrouble> {
-    [(false, &settings.clips_dir), (true, &settings.screenshots_dir)]
+    // One folder for both: said once.
+    let shots = (settings.screenshots_dir != settings.clips_dir).then_some((true, &settings.screenshots_dir));
+    [Some((false, &settings.clips_dir)), shots]
         .into_iter()
+        .flatten()
         .filter_map(|(screenshots, dir)| check_cached(dir).map(|trouble| FolderTrouble { screenshots, path: dir.clone(), trouble }))
         .collect()
 }

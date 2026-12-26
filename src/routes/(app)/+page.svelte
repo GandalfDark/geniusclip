@@ -189,7 +189,7 @@
 
   <!-- Warnings first (saving is at risk), then news. -->
   <div class="notes">
-    {#each folders as f (f.path)}
+    {#each folders as f (f.screenshots)}
       <div class="note panel warnnote" in:rise={{ y: 6 }} out:leave>
         <Icon name="alert" size={18} />
         <span>{app.t(folderNote[f.trouble], { path: f.path })}</span>

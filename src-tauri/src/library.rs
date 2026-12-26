@@ -517,7 +517,8 @@ fn collect(root: &Path, dir: &Path, depth: u32, out: &mut Vec<(PathBuf, String)>
         let p = e.path();
         let Ok(ft) = e.file_type() else { continue };
         if ft.is_dir() {
-            if depth == 0 {
+            // Not where the Linux recorder writes (`recordings::SCRATCH`).
+            if depth == 0 && e.file_name() != ".geniusclip" {
                 collect(root, &p, 1, out);
             }
         } else if is_video(&p) || is_image(&p) {

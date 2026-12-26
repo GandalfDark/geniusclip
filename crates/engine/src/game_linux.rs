@@ -68,7 +68,9 @@ fn judge(args: &[&str]) -> Option<Found> {
         }
         return Some(Found::Wine { exe: exe.to_string() });
     }
-    if file_name(first) == "java" && args.iter().any(|a| a.starts_with("net.minecraft.") || a.contains("cpw.mods") || a.contains("net.fabricmc.loader")) {
+    // Prism Launcher and MultiMC start it through a class of their own.
+    const MINECRAFT: &[&str] = &["net.minecraft.", "net.fabricmc.loader", "cpw.mods", "org.prismlauncher.EntryPoint", "org.multimc.EntryPoint", "-Dminecraft.launcher"];
+    if file_name(first) == "java" && args.iter().any(|a| MINECRAFT.iter().any(|m| a.contains(m))) {
         return Some(Found::Minecraft);
     }
     None
@@ -79,8 +81,7 @@ fn file_name(path: &str) -> &str {
     path.rsplit(['/', '\\']).next().unwrap_or(path)
 }
 
-/// "The Witcher 3" from "witcher3.exe" isn't possible; "Hades" from
-/// "Hades.exe" is, and "Game-Win64-Shipping.exe" loses its build suffix.
+/// "Hades" from "Hades.exe"; "Game-Win64-Shipping.exe" loses its build suffix.
 fn name_from_exe(exe: &str) -> String {
     let stem = Path::new(exe).file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
     let mut name = stem.as_str();
@@ -268,6 +269,8 @@ mod tests {
         assert_eq!(judge(&["Z:\\games\\Hades\\Hades.exe", "/x"]), Some(Found::Wine { exe: "Hades.exe".into() }));
         assert_eq!(judge(&["C:\\windows\\system32\\services.exe"]), None);
         assert_eq!(judge(&["/usr/bin/java", "-Xmx4G", "net.minecraft.client.main.Main"]), Some(Found::Minecraft));
+        assert_eq!(judge(&["/usr/lib/jvm/bin/java", "-cp", "/x.jar", "org.prismlauncher.EntryPoint"]), Some(Found::Minecraft));
+        assert_eq!(judge(&["/usr/bin/java", "-jar", "server-tool.jar"]), None);
         assert_eq!(judge(&["/usr/bin/firefox"]), None);
         assert_eq!(judge(&[]), None);
     }

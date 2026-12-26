@@ -29,12 +29,14 @@ prepare() {
 build() {
   cd "$pkgname-$pkgver"
   npm run build
+  # Whole-program LTO takes over 8 GB of memory; this comes close to it.
+  export CARGO_PROFILE_RELEASE_LTO=thin CARGO_PROFILE_RELEASE_CODEGEN_UNITS=16
   cargo build --frozen --release -p geniusclip --features tauri/custom-protocol
 }
 
 check() {
   cd "$pkgname-$pkgver"
-  cargo test --frozen --release -p geniusclip --features tauri/custom-protocol
+  cargo test --frozen -p geniusclip --features tauri/custom-protocol
 }
 
 package() {

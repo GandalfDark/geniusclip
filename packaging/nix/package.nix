@@ -51,6 +51,12 @@ rustPlatform.buildRustPackage {
     gst-libav
   ]);
 
+  # Whole-program LTO takes over 8 GB of memory; this comes close to it.
+  env = {
+    CARGO_PROFILE_RELEASE_LTO = "thin";
+    CARGO_PROFILE_RELEASE_CODEGEN_UNITS = "16";
+  };
+
   # The Windows build's FFmpeg folder and clang path.
   postPatch = "rm -rf .cargo";
   preBuild = "npm run build";
@@ -74,6 +80,8 @@ rustPlatform.buildRustPackage {
       --suffix PATH : ${lib.makeBinPath [ gpu-screen-recorder ]}
     )
   '';
+
+  passthru.recorder = gpu-screen-recorder;
 
   meta = {
     description = "Instant replay clip recorder: saves the last minutes of your game";

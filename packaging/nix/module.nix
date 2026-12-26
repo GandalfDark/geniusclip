@@ -21,7 +21,12 @@ in
 
   config = lib.mkIf cfg.enable {
     environment.systemPackages = [ cfg.package ];
-    # Lets it record a monitor without asking for a password every time.
-    programs.gpu-screen-recorder.enable = true;
+    # Lets it record a monitor without asking for a password every time. The
+    # recorder is the one the app was built with: a stable channel's can be
+    # too old for it.
+    programs.gpu-screen-recorder = {
+      enable = true;
+      package = lib.mkDefault cfg.package.recorder;
+    };
   };
 }

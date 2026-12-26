@@ -282,6 +282,12 @@ fn apply_settings(app: &AppHandle, settings: Settings) -> CmdResult<Settings> {
     }
     if old.clips_dir != new.clips_dir || old.screenshots_dir != new.screenshots_dir {
         crate::allow_media_dirs(app);
+        // The recorder writes in the clips folder before a clip is finished.
+        #[cfg(target_os = "linux")]
+        {
+            let h = app.clone();
+            std::thread::spawn(move || crate::actions::configure_engine(&h));
+        }
     }
     if old.accent != new.accent {
         crate::brand::apply(app);

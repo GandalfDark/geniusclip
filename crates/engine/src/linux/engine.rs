@@ -3,7 +3,7 @@
 //! replay is off. Same interface as the Windows engine.
 
 use super::finish::{finish, Tracks};
-use super::gsr::{self, Info, PORTAL};
+use super::gsr::{self, Info, Sources, PORTAL};
 use super::pulse::MicMonitor;
 use crate::config::{output_size, Codec, EngineConfig};
 use crate::denoise::DenoiseControl;
@@ -29,6 +29,9 @@ const MIN_NEW: Duration = Duration::from_secs(1);
 const SAVE_TIMEOUT: Duration = Duration::from_secs(120);
 /// How long the recorder gets to stop: a recording's index is written then.
 const STOP_TIMEOUT: Duration = Duration::from_secs(20);
+/// Quitting waits this long for clips being finished; what isn't done by then
+/// is found in the scratch folder at the next start.
+const QUIT_WAIT: Duration = Duration::from_secs(20);
 /// A capture that ran this long worked: a later end starts the count of
 /// failures over.
 const PROVEN: Duration = Duration::from_secs(30);
@@ -69,6 +72,12 @@ struct Run {
     pid: i32,
     /// Its control socket (a replay has one).
     sock: PathBuf,
+    /// One request at a time: the recorder refuses a second save meanwhile.
+    talk: Mutex<()>,
+    /// Requests on their way: stopping it would lose what they ask for.
+    asked: (Mutex<usize>, Condvar),
+    /// Where it writes.
+    scratch: PathBuf,
     tracks: Tracks,
     source: String,
     size: (u32, u32),
@@ -85,7 +94,51 @@ struct Run {
     ended: (Mutex<bool>, Condvar),
 }
 
+/// A request to a recorder, from the moment it is decided on.
+struct Asked(Arc<Run>);
+
+impl Asked {
+    fn new(run: &Arc<Run>) -> Asked {
+        *run.asked.0.lock() += 1;
+        Asked(run.clone())
+    }
+
+    fn request(self, name: &str, data: Value, timeout: Duration) -> Result<Value> {
+        let _one_at_a_time = self.0.talk.lock();
+        gsr::request(&self.0.sock, name, data, timeout)
+    }
+
+    /// A request that ends in a file. It gets a name of its own before the
+    /// next request: the recorder's go by the second.
+    fn file(self, name: &str, data: Value, timeout: Duration) -> Result<PathBuf> {
+        let _one_at_a_time = self.0.talk.lock();
+        let path = saved_path(gsr::request(&self.0.sock, name, data, timeout)?)?;
+        let recording = path.file_name().is_some_and(|n| n.to_string_lossy().starts_with("Video_"));
+        let own = path.with_file_name(format!("{}_{}.mp4", if recording { "Video" } else { "Replay" }, unique()));
+        std::fs::rename(&path, &own).with_context(|| format!("rename {}", path.display()))?;
+        Ok(own)
+    }
+}
+
+impl Drop for Asked {
+    fn drop(&mut self) {
+        *self.0.asked.0.lock() -= 1;
+        self.0.asked.1.notify_all();
+    }
+}
+
 impl Run {
+    fn busy(&self) -> bool {
+        *self.asked.0.lock() > 0
+    }
+
+    /// Waits until nothing is asked of it any more.
+    fn wait_idle(&self) {
+        let until = Instant::now() + SAVE_TIMEOUT;
+        let mut asked = self.asked.0.lock();
+        while *asked > 0 && !self.asked.1.wait_until(&mut asked, until).timed_out() {}
+    }
+
     fn signal(&self, sig: i32) {
         // Not once it is gone: the pid may belong to someone else.
         if !*self.ended.0.lock() {
@@ -221,15 +274,17 @@ impl Engine {
         let inner = &self.inner;
         inner.denoise.set(cfg.noise_suppression, cfg.noise_strength);
         let mut st = inner.st.lock();
-        let same = st.cfg.same_pipeline(&cfg) && st.replay_seconds == replay_seconds;
+        // A folder that went bad (its drive is gone) has to be left; a good
+        // one may stay where it is until the next start.
+        let homeless = st.run.as_ref().is_some_and(|r| r.scratch != st.scratch && !writable(&r.scratch));
+        let same = st.cfg.same_pipeline(&cfg) && st.replay_seconds == replay_seconds && !homeless;
         st.cfg = cfg;
         st.replay_seconds = replay_seconds;
-        if same {
-            return Ok(());
+        if !same {
+            st.declined = false;
+            st.use_portal = false;
+            inner.stop_replay(&mut st);
         }
-        st.declined = false;
-        st.use_portal = false;
-        inner.stop_replay(&mut st);
         let res = inner.sync(&mut st);
         drop(st);
         inner.emit_status();
@@ -277,7 +332,7 @@ impl Engine {
     /// background. With `continue_after_last`, footage already saved by the
     /// previous clip is skipped, so the new clip starts where that one ended.
     pub fn save_replay(&self, path: PathBuf, seconds: Option<u32>, comment: String, continue_after_last: bool) -> Result<SaveOutcome> {
-        let (run, cfg, ask, before) = {
+        let (asked, cfg, ask, before) = {
             let mut st = self.inner.st.lock();
             let run = st.run.clone().ok_or_else(|| anyhow!("replay buffer is off"))?;
             let begun = (*run.capturing.lock()).ok_or_else(|| anyhow!("replay buffer is empty"))?;
@@ -293,17 +348,18 @@ impl Engine {
             let want = Duration::from_secs(seconds.unwrap_or(st.replay_seconds).into());
             // All there is needs no number; whole seconds otherwise.
             let ask = (want < there || from > begun).then(|| want.min(there).as_secs_f64().ceil() as u32);
-            (run, st.cfg.clone(), ask, st.saved_until.replace(Instant::now()))
+            (Asked::new(&run), st.cfg.clone(), ask, st.saved_until.replace(Instant::now()))
         };
         let inner = self.inner.clone();
         self.inner.write("gc-save", move || {
+            let tracks = asked.0.tracks.clone();
             let res = (|| {
                 let mut data = json!({ "restart-replay": false });
                 if let Some(s) = ask {
                     data["seconds"] = s.into();
                 }
-                let raw = saved_path(gsr::request(&run.sock, "save-replay", data, SAVE_TIMEOUT)?)?;
-                finish(&raw, &path, &run.tracks, &cfg, &comment)
+                let raw = asked.file("save-replay", data, SAVE_TIMEOUT)?;
+                finish(&raw, &path, &tracks, &cfg, &comment)
             })();
             match res {
                 Ok((path, seconds)) => (inner.events)(EngineEvent::ClipSaved { path, seconds }),
@@ -332,7 +388,7 @@ impl Engine {
         // its own does.
         let recording = match st.run.clone().filter(|r| r.capturing.lock().is_some()) {
             Some(run) => {
-                gsr::request(&run.sock, "start-replay-recording", Value::Null, Duration::from_secs(10))?;
+                Asked::new(&run).request("start-replay-recording", Value::Null, Duration::from_secs(10))?;
                 Recording { path: path.clone(), comment, since: Instant::now(), own: None, run }
             }
             None => {
@@ -351,9 +407,8 @@ impl Engine {
     pub fn stop_recording(&self) -> Result<()> {
         let mut st = self.inner.st.lock();
         let rec = st.recording.take().ok_or_else(|| anyhow!("not recording"))?;
-        let cfg = st.cfg.clone();
+        self.inner.finish_recording(rec, st.cfg.clone())?;
         drop(st);
-        self.inner.finish_recording(rec, cfg)?;
         self.inner.emit_status();
         Ok(())
     }
@@ -365,7 +420,7 @@ impl Engine {
         };
         let inner = self.inner.clone();
         self.inner.write("gc-shot", move || {
-            let res = shoot(run.as_deref(), &cfg, portal, &scratch, &path);
+            let res = shoot(run.as_ref(), &cfg, portal, &scratch, &path);
             (inner.events)(match res {
                 Ok(()) => EngineEvent::ScreenshotSaved { path },
                 Err(e) => EngineEvent::ScreenshotFailed { error: format!("{}: {e:#}", path.display()) },
@@ -397,11 +452,18 @@ impl Engine {
         }
         drop(st);
         // Clips on their way to the disk first: they need the recorder.
-        for w in std::mem::take(&mut *self.inner.writers.lock()) {
-            let _ = w.join();
+        let until = Instant::now() + QUIT_WAIT;
+        let done = || self.inner.writers.lock().iter().all(JoinHandle::is_finished);
+        while !done() && Instant::now() < until {
+            std::thread::sleep(Duration::from_millis(50));
         }
-        let mut st = self.inner.st.lock();
-        self.inner.stop_replay(&mut st);
+        let run = self.inner.st.lock().run.take();
+        if let Some(run) = run {
+            run.stop();
+        }
+        if !done() {
+            log::warn!("quit with clips unfinished: they are recovered at the next start");
+        }
     }
 }
 
@@ -468,7 +530,11 @@ impl Inner {
                 Ok(())
             }
             Err(e) => {
+                // The desktop, the GPU or the clips drive may just not be
+                // ready yet (started at login).
                 st.last_error = Some(format!("{e:#}"));
+                st.failures += 1;
+                self.retry_later(st.generation, retry_delay(st.failures));
                 Err(e)
             }
         }
@@ -480,11 +546,22 @@ impl Inner {
         let Some(run) = st.run.take() else { return };
         if st.recording.as_ref().is_some_and(|r| r.own.is_none()) {
             if let Some(rec) = st.recording.take() {
-                // Its file has to be closed while the process still answers.
-                let raw = gsr::request(&run.sock, "stop-replay-recording", Value::Null, STOP_TIMEOUT).and_then(saved_path);
-                let cfg = st.cfg.clone();
-                let inner = self.clone();
-                let _ = self.write("gc-save", move || inner.finish_raw(raw, rec, &cfg));
+                if let Err(e) = self.finish_recording(rec, st.cfg.clone()) {
+                    log::warn!("finish recording: {e:#}");
+                }
+            }
+        }
+        // Clips still being written there: it goes once they are, and the
+        // next one starts beside it.
+        if run.busy() {
+            let waiting = run.clone();
+            if self.write("gc-stop", move || {
+                waiting.wait_idle();
+                waiting.stop();
+            })
+            .is_ok()
+            {
+                return;
             }
         }
         run.stop();
@@ -492,13 +569,16 @@ impl Inner {
 
     fn finish_recording(self: &Arc<Self>, rec: Recording, cfg: EngineConfig) -> Result<()> {
         let inner = self.clone();
+        // From now on the replay's process has to stay for it.
+        let asked = rec.own.is_none().then(|| Asked::new(&rec.run));
         self.write("gc-save", move || {
-            let raw = match &rec.own {
-                Some((run, file)) => {
+            let raw = match (&rec.own, asked) {
+                (Some((run, file)), _) => {
                     run.stop();
                     if file.is_file() { Ok(file.clone()) } else { Err(anyhow!("nothing was recorded: {}", run.said.lock())) }
                 }
-                None => gsr::request(&rec.run.sock, "stop-replay-recording", Value::Null, STOP_TIMEOUT).and_then(saved_path),
+                (None, Some(asked)) => asked.file("stop-replay-recording", Value::Null, STOP_TIMEOUT),
+                (None, None) => Err(anyhow!("nothing was recorded")),
             };
             // The replay may only have been kept running for this.
             let mut st = inner.st.lock();
@@ -521,13 +601,14 @@ impl Inner {
     fn start(self: &Arc<Self>, st: &mut State, file: Option<&Path>) -> Result<Arc<Run>> {
         let info = gsr::info()?;
         info.check_version()?;
+        let there = gsr::sources()?;
         let mut cfg = st.cfg.clone();
         cfg.voice_separate &= info.app_audio;
-        if st.use_portal {
+        gsr::drop_missing_devices(&mut cfg);
+        if st.use_portal && there.portal {
             cfg.monitor = Some(PORTAL.into());
         }
-        let source = gsr::source(&cfg, &info);
-        let size = source_size(&source);
+        let (source, size) = gsr::source(&cfg, &info, &there);
         let tracks = Tracks::new(&cfg);
         let kinds: Vec<_> = tracks.raw.iter().map(|t| t.0).collect();
         let mut args = gsr::capture_args(&cfg, &info, &source, size, &kinds, &token_path());
@@ -551,6 +632,9 @@ impl Inner {
         let run = Arc::new(Run {
             pid: child.id() as i32,
             sock,
+            talk: Mutex::new(()),
+            asked: (Mutex::new(0), Condvar::new()),
+            scratch: st.scratch.clone(),
             tracks,
             source,
             size: output_size(&EngineConfig { codec, ..cfg.clone() }, size.0, size.1),
@@ -617,9 +701,11 @@ impl Inner {
             st.last_error = Some(error.clone());
             let captured = run.capturing.lock().is_some();
             st.failures = if captured && run.started.elapsed() > PROVEN { 1 } else { st.failures + 1 };
+            // Trouble with the sound is no reason to ask about the screen.
+            let sound = code == Some(50) || said.to_lowercase().contains("audio");
             if code == Some(60) {
                 st.declined = true;
-            } else if !captured && run.source != PORTAL && gsr::info().is_ok_and(|i| i.capture.iter().any(|c| c == PORTAL)) {
+            } else if !captured && !sound && run.source != PORTAL {
                 // No right to read the screen directly (the password prompt
                 // was refused, or there is none): the desktop's own dialog.
                 log::info!("capturing {} doesn't work here: trying screen sharing", run.source);
@@ -649,6 +735,11 @@ impl Inner {
     }
 }
 
+fn writable(dir: &Path) -> bool {
+    let probe = dir.join(format!(".probe-{}", unique()));
+    std::fs::write(&probe, b"").is_ok() && std::fs::remove_file(&probe).is_ok()
+}
+
 /// Asks the recorder about the PC before the state is locked: the first
 /// time takes a moment, and the UI must not wait for it.
 fn warm_up() {
@@ -668,11 +759,6 @@ fn encoder_name(info: &Info, codec: Codec) -> String {
         "nvidia" => format!("{name}_nvenc"),
         _ => format!("{name}_vaapi"),
     }
-}
-
-fn source_size(source: &str) -> (u32, u32) {
-    let mons = gsr::list_monitors().unwrap_or_default();
-    mons.iter().find(|m| m.id == source).or(mons.first()).map_or((1920, 1080), |m| (m.width, m.height))
 }
 
 fn unique() -> String {
@@ -703,19 +789,20 @@ fn saved_path(reply: Value) -> Result<PathBuf> {
 
 /// A screenshot: taken by the recorder, or from the replay's last frame when
 /// the screen is shared through the portal (another capture would ask again).
-fn shoot(run: Option<&Run>, cfg: &EngineConfig, portal: bool, scratch: &Path, path: &Path) -> Result<()> {
+fn shoot(run: Option<&Arc<Run>>, cfg: &EngineConfig, portal: bool, scratch: &Path, path: &Path) -> Result<()> {
     if let Some(run) = run.filter(|r| r.source == PORTAL && r.capturing.lock().is_some()) {
-        let raw = saved_path(gsr::request(&run.sock, "save-replay", json!({ "seconds": 1, "restart-replay": false }), Duration::from_secs(15))?)?;
+        let raw = Asked::new(run).file("save-replay", json!({ "seconds": 1, "restart-replay": false }), SAVE_TIMEOUT)?;
         let res = crate::media::last_frame_png(&raw, path);
         let _ = std::fs::remove_file(&raw);
         return res;
     }
     let info = gsr::info()?;
+    let there: Sources = gsr::sources()?;
     let mut cfg = cfg.clone();
-    if portal {
+    if portal && there.portal {
         cfg.monitor = Some(PORTAL.into());
     }
-    let source = gsr::source(&cfg, &info);
+    let (source, _) = gsr::source(&cfg, &info, &there);
     std::fs::create_dir_all(scratch)?;
     let tmp = scratch.join(format!("Shot_{}.png", unique()));
     let mut command = gsr::command();

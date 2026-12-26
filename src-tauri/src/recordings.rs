@@ -114,20 +114,34 @@ fn unused(path: &Path) -> bool {
 #[cfg(target_os = "linux")]
 pub const SCRATCH: &str = ".geniusclip";
 
-/// What the last run left there after a crash or a power cut: recordings
-/// move into the gallery, unfinished clips go.
+/// What the last run left there after a crash, a power cut or a clip that
+/// couldn't be finished: what plays moves into the gallery, the rest goes.
 #[cfg(target_os = "linux")]
 fn recover_scratch(app: &AppHandle, clips: &Path) {
     let Ok(rd) = std::fs::read_dir(clips.join(SCRATCH)) else { return };
     for path in rd.flatten().map(|e| e.path()).filter(|p| unused(p)) {
         let name = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
-        let playable = name.starts_with("Video_") && geniusclip_engine::media::probe(&path).is_ok_and(|i| i.duration > 0.5);
+        // The replay kept on disk by a recorder that was cut off.
+        if path.is_dir() {
+            if name.starts_with("gsr-replay-") {
+                let _ = std::fs::remove_dir_all(&path);
+            }
+            continue;
+        }
+        let recording = name.starts_with("Video_");
+        let playable = (recording || name.starts_with("Replay_")) && geniusclip_engine::media::probe(&path).is_ok_and(|i| i.duration > 0.5);
         if !playable {
             let _ = std::fs::remove_file(&path);
             continue;
         }
         let at: chrono::DateTime<chrono::Local> = path.metadata().and_then(|m| m.modified()).map(Into::into).unwrap_or_else(|_| chrono::Local::now());
-        let dst = free_name(&clips.join(format!("GeniusClip {} REC.mp4", at.format("%Y-%m-%d %H-%M-%S"))));
+        // The ending " REC" marks recordings.
+        let base = format!("GeniusClip {}", at.format("%Y-%m-%d %H-%M-%S"));
+        let named = |n: u32| {
+            let n = if n > 1 { format!(" ({n})") } else { String::new() };
+            clips.join(format!("{base}{n}{}.mp4", if recording { " REC" } else { "" }))
+        };
+        let Some(dst) = (1..).map(named).find(|p| !p.exists()) else { continue };
         match std::fs::rename(&path, &dst) {
             Ok(()) => {
                 log::info!("recovered recording {}", dst.display());
