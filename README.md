@@ -67,7 +67,10 @@ A beta for Arch Linux and NixOS, on Wayland and X11. Capture and encoding are do
 [gpu-screen-recorder](https://git.dec05eba.com/gpu-screen-recorder/about/) (6.0 or newer),
 which the packages bring along.
 
-**Arch Linux** and its relatives:
+**Arch Linux** and its relatives: install the package from the
+[releases](https://github.com/GandalfDark/geniusclip-releases/releases/latest)
+(`geniusclip-<version>-1-x86_64.pkg.tar.zst`) with `sudo pacman -U <file>`, or build it
+(takes a while):
 
 ```sh
 git clone https://github.com/GandalfDark/geniusclip

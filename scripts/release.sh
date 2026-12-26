@@ -11,7 +11,8 @@
 #
 # Run from Git Bash (the updater key has an empty password, which can't be
 # passed through the Windows environment, only as `-p ""`). Bump the version
-# in src-tauri/tauri.conf.json, Cargo.toml and package.json first. Needs the
+# in src-tauri/tauri.conf.json, Cargo.toml, package.json and
+# packaging/arch/PKGBUILD first, and commit. Needs the
 # GitHub CLI logged in as the repo owner and the key in ~/.tauri/geniusclip.key.
 set -euo pipefail
 cd "$(dirname "$0")/.."
@@ -28,6 +29,9 @@ if [ "$MODE" != "--build-only" ] && gh release view "$TAG" --repo "$REPO" >/dev/
     echo "release $TAG already exists: bump the version first" >&2
     exit 1
 fi
+
+# Arch users build the tag this release sets (packaging/arch).
+grep -qx "pkgver=$VERSION" packaging/arch/PKGBUILD || { echo "packaging/arch/PKGBUILD is not at $VERSION" >&2; exit 1; }
 
 OUT=target/release/publish
 UPDATE_NAME="GeniusClip-$VERSION-update.exe"
@@ -94,6 +98,16 @@ BODY="$NOTES
 **Install:** download [GeniusClip-Setup.exe](https://github.com/$REPO/releases/download/$TAG/GeniusClip-Setup.exe) and run it (Windows 10 or 11, 64-bit). Already have GeniusClip? It offers this update by itself.
 If Windows shows *\"Windows protected your PC\"*, click **More info → Run anyway** — the installer isn't code-signed yet ([why](https://github.com/$REPO#is-it-safe)).
 \`$UPDATE_NAME\` and \`latest.json\` are used by the built-in updater."
-gh release create "$TAG" "$OUT/GeniusClip-Setup.exe" "$OUT/$UPDATE_NAME" "$OUT/latest.json" \
+# The Arch package, when it was built for this version (makepkg in
+# packaging/arch, on Arch) and put here.
+ARCH_PKG="target/linux/geniusclip-$VERSION-1-x86_64.pkg.tar.zst"
+LINUX=()
+[ -f "$ARCH_PKG" ] && LINUX=("$ARCH_PKG")
+gh release create "$TAG" "$OUT/GeniusClip-Setup.exe" "$OUT/$UPDATE_NAME" "$OUT/latest.json" ${LINUX[@]+"${LINUX[@]}"} \
     --repo "$REPO" --title "GeniusClip $VERSION" --notes "$BODY"
 echo "Published https://github.com/$REPO/releases/tag/$TAG"
+
+# The source of the Linux packages: the PKGBUILD downloads this tag, the
+# flake follows the main branch.
+git tag -f "$TAG" && git push origin HEAD:main "$TAG"
+echo "Tagged $TAG in the code repository"
