@@ -3,3 +3,8 @@
 *.png binary
 *.ico binary
 *.icns binary
+# Run and read on Linux, whatever the checkout is on.
+*.sh text eol=lf
+PKGBUILD text eol=lf
+*.nix text eol=lf
+*.desktop text eol=lf

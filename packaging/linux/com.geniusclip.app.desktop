@@ -1,0 +1,29 @@
+[Desktop Entry]
+Type=Application
+Name=GeniusClip
+GenericName=Clip Recorder
+GenericName[ru]=Запись клипов
+Comment=Saves the last minutes of your game
+Comment[ru]=Сохраняет последние минуты игры
+Exec=geniusclip
+Icon=com.geniusclip.app
+Terminal=false
+Categories=AudioVideo;Video;Recorder;
+Keywords=replay;clip;record;screen;game;capture;
+StartupWMClass=geniusclip
+Actions=save-clip;screenshot;toggle-recording;
+
+[Desktop Action save-clip]
+Name=Save clip
+Name[ru]=Сохранить клип
+Exec=geniusclip save-clip
+
+[Desktop Action screenshot]
+Name=Screenshot
+Name[ru]=Скриншот
+Exec=geniusclip screenshot
+
+[Desktop Action toggle-recording]
+Name=Start or stop recording
+Name[ru]=Начать или остановить запись
+Exec=geniusclip toggle-recording

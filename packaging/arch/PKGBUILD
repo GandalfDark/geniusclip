@@ -1,0 +1,46 @@
+# Maintainer: GandalfDark
+# Build and install: makepkg -si
+pkgname=geniusclip
+pkgver=0.1.13
+pkgrel=1
+pkgdesc='Instant replay clip recorder: saves the last minutes of your game'
+arch=('x86_64')
+url='https://github.com/GandalfDark/geniusclip'
+license=('GPL-3.0-or-later')
+depends=('ffmpeg' 'gpu-screen-recorder' 'gst-libav' 'gst-plugins-bad' 'gst-plugins-good' 'gtk3' 'hicolor-icon-theme'
+         'libayatana-appindicator' 'libpulse' 'webkit2gtk-4.1' 'xdg-desktop-portal')
+makedepends=('cargo' 'clang' 'nodejs' 'npm')
+optdepends=('xdg-desktop-portal-kde: hotkeys and screen sharing on KDE Plasma'
+            'xdg-desktop-portal-gnome: hotkeys and screen sharing on GNOME'
+            'xdg-desktop-portal-hyprland: hotkeys and screen sharing on Hyprland')
+# The Rust code is linked with its own settings (see Cargo.toml).
+options=('!lto')
+source=("$pkgname-$pkgver.tar.gz::$url/archive/refs/tags/v$pkgver.tar.gz")
+sha256sums=('SKIP')
+
+prepare() {
+  cd "$pkgname-$pkgver"
+  # FFmpeg's folder and clang's path for the Windows build.
+  rm -rf .cargo
+  export CARGO_HOME="$srcdir/cargo"
+  cargo fetch --locked --target "$(rustc --print host-tuple)"
+  npm ci --cache "$srcdir/npm" --no-audit --no-fund
+}
+
+build() {
+  cd "$pkgname-$pkgver"
+  export CARGO_HOME="$srcdir/cargo"
+  npm run build
+  cargo build --frozen --release -p geniusclip --features tauri/custom-protocol
+}
+
+check() {
+  cd "$pkgname-$pkgver"
+  export CARGO_HOME="$srcdir/cargo"
+  cargo test --frozen --release -p geniusclip --features tauri/custom-protocol
+}
+
+package() {
+  cd "$pkgname-$pkgver"
+  sh packaging/linux/install.sh target/release/geniusclip "$pkgdir/usr"
+}
