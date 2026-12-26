@@ -17,6 +17,16 @@
   version,
 }:
 
+let
+  # Noise suppression has its model outside its crate's folder in the
+  # repository, where vendoring leaves it behind.
+  deepFilter = lib.findFirst (p: p.name == "deep_filter") null (fromTOML (builtins.readFile ../../Cargo.lock)).package;
+  deepFilterSource = builtins.fetchGit {
+    url = "https://github.com/Rikorose/DeepFilterNet";
+    rev = lib.last (lib.splitString "#" deepFilter.source);
+    allRefs = true;
+  };
+in
 rustPlatform.buildRustPackage {
   pname = "geniusclip";
   inherit src version;
@@ -58,7 +68,10 @@ rustPlatform.buildRustPackage {
   };
 
   # The Windows build's FFmpeg folder and clang path.
-  postPatch = "rm -rf .cargo";
+  postPatch = ''
+    rm -rf .cargo
+    ln -s ${deepFilterSource}/models "$NIX_BUILD_TOP/cargo-vendor-dir/models"
+  '';
   preBuild = "npm run build";
 
   cargoBuildFlags = [ "-p" "geniusclip" ];
