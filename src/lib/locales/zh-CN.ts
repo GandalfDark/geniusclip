@@ -44,6 +44,7 @@ const locale: Locale = {
   'hk.clear': '清除',
   'hk.taken': '已用于：{action}',
   'hk.needMod': '请加上 Ctrl、Alt 或 Shift',
+  'hk.leftAlt': '此处请用左 Alt',
 
   'gallery.title': '图库',
   'gallery.all': '全部',

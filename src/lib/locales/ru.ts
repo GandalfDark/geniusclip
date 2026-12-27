@@ -44,6 +44,7 @@ export const strings = {
   'hk.clear': 'Убрать',
   'hk.taken': 'Уже назначено: {action}',
   'hk.needMod': 'Добавьте Ctrl, Alt или Shift',
+  'hk.leftAlt': 'Здесь нужен левый Alt',
 
   'gallery.title': 'Галерея',
   'gallery.all': 'Всё',

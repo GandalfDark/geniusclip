@@ -44,6 +44,7 @@ const locale: Locale = {
   'hk.clear': 'Тазалау',
   'hk.taken': 'Бұрыннан бар: {action}',
   'hk.needMod': 'Ctrl, Alt не Shift қосыңыз',
+  'hk.leftAlt': 'Мұнда сол жақ Alt керек',
 
   'gallery.title': 'Галерея',
   'gallery.all': 'Барлығы',

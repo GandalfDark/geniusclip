@@ -44,6 +44,7 @@ const locale: Locale = {
   'hk.clear': 'Kaldır',
   'hk.taken': 'Zaten atandı: {action}',
   'hk.needMod': 'Ctrl, Alt veya Shift ekleyin',
+  'hk.leftAlt': 'Burada sol Alt kullanın',
 
   'gallery.title': 'Galeri',
   'gallery.all': 'Tümü',

@@ -44,6 +44,7 @@ const locale: Locale = {
   'hk.clear': 'クリア',
   'hk.taken': '使用中: {action}',
   'hk.needMod': 'Ctrl・Alt・Shift と一緒に',
+  'hk.leftAlt': 'ここでは左 Alt を使用',
 
   'gallery.title': 'ギャラリー',
   'gallery.all': 'すべて',

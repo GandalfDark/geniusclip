@@ -44,6 +44,7 @@ const locale: Locale = {
   'hk.clear': 'Прибрати',
   'hk.taken': 'Уже призначено: {action}',
   'hk.needMod': 'Додайте Ctrl, Alt або Shift',
+  'hk.leftAlt': 'Тут потрібен лівий Alt',
 
   'gallery.title': 'Галерея',
   'gallery.all': 'Усе',

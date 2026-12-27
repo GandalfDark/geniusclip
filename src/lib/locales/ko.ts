@@ -44,6 +44,7 @@ const locale: Locale = {
   'hk.clear': '지우기',
   'hk.taken': '이미 사용 중: {action}',
   'hk.needMod': 'Ctrl, Alt, Shift와 함께',
+  'hk.leftAlt': '여기서는 왼쪽 Alt를 쓰세요',
 
   'gallery.title': '갤러리',
   'gallery.all': '전체',

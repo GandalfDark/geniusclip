@@ -44,6 +44,7 @@ const locale: Locale = {
   'hk.clear': 'Rimuovi',
   'hk.taken': 'Già usato per {action}',
   'hk.needMod': 'Aggiungi Ctrl, Alt o Maiusc',
+  'hk.leftAlt': 'Qui usa l’Alt sinistro',
 
   'gallery.title': 'Galleria',
   'gallery.all': 'Tutto',

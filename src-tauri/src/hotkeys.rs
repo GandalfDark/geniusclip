@@ -4,6 +4,10 @@
 //! `global-hotkey` backend derives Windows hotkey ids as `mods << 16 | key`,
 //! but Windows keeps only 16 bits of the id, so combos that differ only in
 //! modifiers (Alt+F8 vs Alt+Shift+F8) collide and fire the wrong action.
+//!
+//! In layouts with AltGr (Russian, Ukrainian, Polish, German…) Windows reports
+//! the right Alt as Ctrl+Alt, which doesn't match a hotkey with Alt. Such a
+//! hotkey is registered a second time with Ctrl+Alt: see `alt_gr_twins`.
 
 use crate::state::AppState;
 use parking_lot::Mutex;
@@ -51,8 +55,7 @@ fn worker(app: &AppHandle) -> &'static Worker {
                 while GetMessageW(&mut msg, None, 0, 0).as_bool() {
                     match msg.message {
                         WM_HOTKEY => {
-                            let id = msg.wParam.0;
-                            if let Some((_, action)) = ACTIONS.get(id.wrapping_sub(1)) {
+                            if let Some((_, action)) = action_of(msg.wParam.0).and_then(|i| ACTIONS.get(i)) {
                                 let (app, action) = (app.clone(), *action);
                                 std::thread::spawn(move || action(&app));
                             }
@@ -75,21 +78,88 @@ fn worker(app: &AppHandle) -> &'static Worker {
 unsafe fn register(accels: &[String]) -> Vec<usize> {
     // Everything is released first: moving a combo from a later action to
     // an earlier one would otherwise fail while the later id still holds it.
-    for i in 0..ACTIONS.len() {
-        let _ = UnregisterHotKey(None, i as i32 + 1);
+    for id in 1..=2 * ACTIONS.len() {
+        let _ = UnregisterHotKey(None, id as i32);
     }
+    let combos: Vec<Option<Combo>> = accels.iter().map(|a| parse(a)).collect();
     let mut failed = Vec::new();
     for (i, accel) in accels.iter().enumerate() {
         if accel.trim().is_empty() {
             continue;
         }
-        let ok = parse(accel).is_some_and(|(mods, vk)| RegisterHotKey(None, i as i32 + 1, mods | MOD_NOREPEAT, vk).is_ok());
+        let ok = combos[i].is_some_and(|(mods, vk)| RegisterHotKey(None, i as i32 + 1, mods | MOD_NOREPEAT, vk).is_ok());
         if !ok {
             log::warn!("hotkey {} ({accel}) could not be registered", ACTIONS[i].0);
             failed.push(i);
         }
     }
+    if combos.iter().any(Option::is_some) && alt_gr_layout_installed() {
+        for (i, twin) in alt_gr_twins(&combos).into_iter().enumerate() {
+            let Some((mods, vk)) = twin.filter(|_| !failed.contains(&i)) else { continue };
+            // Not a conflict to show: the left Alt works.
+            if RegisterHotKey(None, (ACTIONS.len() + i) as i32 + 1, mods | MOD_NOREPEAT, vk).is_err() {
+                log::info!("hotkey {}: Ctrl+Alt is taken, the right Alt won't work in layouts with AltGr", ACTIONS[i].0);
+            }
+        }
+    }
     failed
+}
+
+type Combo = (HOT_KEY_MODIFIERS, u32);
+
+/// The action behind a hotkey id: 1.. are the hotkeys as set, the same number
+/// of ids after them their AltGr twins.
+fn action_of(id: usize) -> Option<usize> {
+    (1..=2 * ACTIONS.len()).contains(&id).then(|| (id - 1) % ACTIONS.len())
+}
+
+/// What the right Alt makes of each hotkey with Alt in a layout with AltGr:
+/// the same with Ctrl. Only for keys that type nothing (AltGr with the others
+/// types characters: ₽, €, ą), and never a combo that is set itself.
+fn alt_gr_twins(combos: &[Option<Combo>]) -> Vec<Option<Combo>> {
+    combos
+        .iter()
+        .map(|c| {
+            let (mods, vk) = (*c)?;
+            let twin = (mods | MOD_CONTROL, vk);
+            let wanted = mods.contains(MOD_ALT) && !mods.contains(MOD_CONTROL) && types_nothing(vk);
+            (wanted && !combos.contains(&Some(twin))).then_some(twin)
+        })
+        .collect()
+}
+
+/// Keys the right Alt may be used with. `HotkeyInput.svelte` has the same list.
+fn types_nothing(vk: u32) -> bool {
+    let vk = VIRTUAL_KEY(vk as u16);
+    (VK_F1.0..=VK_F24.0).contains(&vk.0)
+        || (VK_NUMPAD0.0..=VK_DIVIDE.0).contains(&vk.0)
+        || [VK_INSERT, VK_HOME, VK_END, VK_PRIOR, VK_NEXT, VK_UP, VK_DOWN, VK_LEFT, VK_RIGHT, VK_SNAPSHOT, VK_PAUSE, VK_SCROLL].contains(&vk)
+}
+
+/// Whether any of the user's keyboard layouts has AltGr. Without one Ctrl+Alt
+/// combos are left to other programs. Read on every registration: a layout
+/// added later counts from the next one (at the latest the next start).
+fn alt_gr_layout_installed() -> bool {
+    unsafe {
+        let mut layouts = vec![HKL::default(); GetKeyboardLayoutList(None).max(0) as usize];
+        let n = GetKeyboardLayoutList(Some(&mut layouts)).max(0) as usize;
+        layouts.iter().take(n).any(|&l| has_alt_gr(l))
+    }
+}
+
+/// A layout has AltGr if some key types a character with Ctrl+Alt held
+/// (Windows has no call that tells; Chromium does the same).
+unsafe fn has_alt_gr(layout: HKL) -> bool {
+    let mut keys = [0u8; 256];
+    keys[VK_CONTROL.0 as usize] = 0x80;
+    keys[VK_MENU.0 as usize] = 0x80;
+    (0x20..=0xE2u32).any(|vk| {
+        let mut out = [0u16; 8];
+        // 4: leave the thread's keyboard state (dead keys) alone.
+        let n = ToUnicodeEx(vk, 0, &keys, &mut out, 4, Some(layout));
+        // Negative: a dead key, which is typing too.
+        n < 0 || (n > 0 && out[0] >= 0x20)
+    })
 }
 
 /// One registration at a time: the worker has a single request slot, and
@@ -185,7 +255,7 @@ pub fn apply_suspended(app: &AppHandle, generation: u64) {
 }
 
 /// Parses "Alt+Shift+F8" / "Control+KeyK" (KeyboardEvent.code names).
-fn parse(accel: &str) -> Option<(HOT_KEY_MODIFIERS, u32)> {
+fn parse(accel: &str) -> Option<Combo> {
     let mut mods = HOT_KEY_MODIFIERS(0);
     let mut vk = None;
     for part in accel.split('+').map(str::trim) {
@@ -253,4 +323,61 @@ fn code_to_vk(code: &str) -> Option<u32> {
         _ => return None,
     };
     Some(vk.0 as u32)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn twins(accels: &[&str]) -> Vec<Option<Combo>> {
+        alt_gr_twins(&accels.iter().map(|a| parse(a)).collect::<Vec<_>>())
+    }
+
+    #[test]
+    fn right_alt_gets_a_twin_with_ctrl() {
+        let f10 = VK_F1.0 as u32 + 9;
+        assert_eq!(parse("Alt+F10"), Some((MOD_ALT, f10)));
+        assert_eq!(twins(&["Alt+F10"]), [Some((MOD_ALT | MOD_CONTROL, f10))]);
+        assert_eq!(twins(&["Alt+Shift+F10"]), [Some((MOD_ALT | MOD_SHIFT | MOD_CONTROL, f10))]);
+        for key in ["Numpad5", "NumpadMultiply", "Insert", "PageUp", "ArrowLeft", "PrintScreen"] {
+            assert!(twins(&[&format!("Alt+{key}")])[0].is_some(), "{key}");
+        }
+    }
+
+    #[test]
+    fn no_twin_where_it_would_get_in_the_way() {
+        // No Alt; Ctrl is there already; AltGr types characters with these.
+        for a in ["F10", "Control+F10", "Control+Alt+F10", "Alt+KeyX", "Alt+Digit8", "Alt+Backquote", "Alt+Space", "Alt+Delete", ""] {
+            assert_eq!(twins(&[a]), [None], "{a}");
+        }
+        // Another action has that very combo.
+        assert_eq!(twins(&["Alt+F8", "Control+Alt+F8"]), [None, None]);
+    }
+
+    #[test]
+    fn ids_lead_to_their_actions() {
+        let n = ACTIONS.len();
+        assert_eq!(action_of(0), None);
+        assert_eq!(action_of(1), Some(0));
+        assert_eq!(action_of(n), Some(n - 1));
+        assert_eq!(action_of(n + 1), Some(0));
+        assert_eq!(action_of(2 * n), Some(n - 1));
+        assert_eq!(action_of(2 * n + 1), None);
+    }
+
+    /// Reads the layouts that come with Windows, installing nothing.
+    #[test]
+    fn layouts_with_alt_gr_are_told_apart() {
+        unsafe {
+            let mut layouts = vec![HKL::default(); GetKeyboardLayoutList(None).max(0) as usize];
+            let n = GetKeyboardLayoutList(Some(&mut layouts)).max(0) as usize;
+            for &l in &layouts[..n] {
+                match l.0 as usize as u32 {
+                    0x0409_0409 => assert!(!has_alt_gr(l), "US English has no AltGr"),
+                    0x0419_0419 => assert!(has_alt_gr(l), "Russian types the rouble sign with it"),
+                    _ => {}
+                }
+            }
+        }
+    }
 }

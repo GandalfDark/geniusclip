@@ -51,8 +51,13 @@
   const row = rowIds();
   let nameId = $derived(label ? `${id}-name` : row?.label);
 
-  const MODS = ['Control', 'Alt', 'Shift', 'Meta'];
+  // AltGraph is the right Alt in layouts that type with it (Russian, Polish,
+  // German…): no Alt or Ctrl is reported then.
+  const MODS = ['Control', 'Alt', 'AltGraph', 'Shift', 'Meta'];
   const SOLO = /^(F\d{1,2}|Numpad(\d|Add|Subtract|Multiply|Divide|Decimal)|Insert|Home|End|PageUp|PageDown|Pause|ScrollLock|PrintScreen)$/;
+  // What the right Alt works with in those layouts; with other keys it types.
+  // `types_nothing` in hotkeys.rs has the same list.
+  const RIGHT_ALT = new RegExp(`${SOLO.source}|^Arrow(Up|Down|Left|Right)$`);
 
   // Capture phase on window runs before any other key handler, so Esc here
   // cancels the rebinding without also closing the menu or the viewer.
@@ -87,9 +92,14 @@
       return;
     }
     if (MODS.includes(e.key)) return;
+    const altGr = e.getModifierState('AltGraph');
+    if (altGr && (app.linux || !RIGHT_ALT.test(e.code))) {
+      hint = app.t('hk.leftAlt');
+      return;
+    }
     const mods = [];
-    if (e.ctrlKey) mods.push('Control');
-    if (e.altKey) mods.push('Alt');
+    if (e.ctrlKey && !altGr) mods.push('Control');
+    if (e.altKey || altGr) mods.push('Alt');
     if (e.shiftKey) mods.push('Shift');
     if (e.metaKey) mods.push('Super');
     // Keys that don't type text work alone (numpad, F-keys, Insert, Home…);
