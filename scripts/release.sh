@@ -44,6 +44,10 @@ if [ "$MODE" = "--from-ci" ]; then
     for f in GeniusClip-Setup.exe "$UPDATE_NAME"; do
         [ -f "$OUT/$f" ] || { echo "the run has no $f (version $VERSION)" >&2; exit 1; }
     done
+    # Kept if it is there already (downloaded to be tested).
+    [ -f "target/linux/geniusclip-$VERSION-1-x86_64.pkg.tar.zst" ] ||
+        gh run download "$RUN_ID" --repo GandalfDark/geniusclip --name "geniusclip-arch-$VERSION" --dir target/linux ||
+        echo "the run has no Arch package: the release goes out without it" >&2
 else
     # Keep local paths (and the Windows user name in them) out of the
     # binaries' panic/debug strings.
@@ -98,8 +102,8 @@ BODY="$NOTES
 **Install:** download [GeniusClip-Setup.exe](https://github.com/$REPO/releases/download/$TAG/GeniusClip-Setup.exe) and run it (Windows 10 or 11, 64-bit). Already have GeniusClip? It offers this update by itself.
 If Windows shows *\"Windows protected your PC\"*, click **More info → Run anyway** — the installer isn't code-signed yet ([why](https://github.com/$REPO#is-it-safe)).
 \`$UPDATE_NAME\` and \`latest.json\` are used by the built-in updater."
-# The Arch package, when it was built for this version (makepkg in
-# packaging/arch, on Arch) and put here.
+# The Arch package, when it was built for this version (by the workflow, or by
+# makepkg in packaging/arch, on Arch) and put here.
 ARCH_PKG="target/linux/geniusclip-$VERSION-1-x86_64.pkg.tar.zst"
 LINUX=()
 if [ -f "$ARCH_PKG" ]; then

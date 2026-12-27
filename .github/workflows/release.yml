@@ -1,7 +1,7 @@
 name: Build release
 
-# Builds the Windows release from this repository and uploads it as a workflow
-# artifact. Publishing stays local: `scripts/release.sh "notes" --from-ci <run id>`
+# Builds the Windows release and the Arch package from this repository and
+# uploads them as workflow artifacts. Publishing stays local: `scripts/release.sh "notes" --from-ci <run id>`
 # adds the in-app updater signature (the key never leaves the owner's PC) and
 # creates the GitHub release.
 #
@@ -65,4 +65,36 @@ jobs:
         with:
           name: geniusclip-${{ env.VERSION }}
           path: out/
+          if-no-files-found: error
+
+  # packaging/arch, from this very commit: the tag that the PKGBUILD downloads
+  # is only set when the release is published.
+  arch:
+    runs-on: ubuntu-latest
+    container: archlinux:base-devel
+    steps:
+      - name: Git
+        run: pacman -Syu --noconfirm --needed git
+
+      - uses: actions/checkout@v4
+
+      # makepkg refuses to run as root and installs what the package needs.
+      - name: Package
+        run: |
+          VERSION=$(sed -n 's/^pkgver=//p' packaging/arch/PKGBUILD)
+          echo "VERSION=$VERSION" >> "$GITHUB_ENV"
+          useradd -m builder
+          echo 'builder ALL=(ALL) NOPASSWD: ALL' > /etc/sudoers.d/builder
+          mkdir /pkg
+          git config --global --add safe.directory "$GITHUB_WORKSPACE"
+          git archive --prefix="geniusclip-$VERSION/" -o "/pkg/geniusclip-$VERSION.tar.gz" HEAD
+          cp packaging/arch/PKGBUILD /pkg/
+          chown -R builder /pkg
+          cd /pkg
+          sudo -u builder makepkg -s --noconfirm
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: geniusclip-arch-${{ env.VERSION }}
+          path: /pkg/geniusclip-${{ env.VERSION }}-*-x86_64.pkg.tar.zst
           if-no-files-found: error
