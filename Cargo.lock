@@ -1692,7 +1692,7 @@ dependencies = [
 
 [[package]]
 name = "geniusclip"
-version = "0.1.14"
+version = "0.1.15"
 dependencies = [
  "anyhow",
  "ashpd",
@@ -1730,7 +1730,7 @@ dependencies = [
 
 [[package]]
 name = "geniusclip-engine"
-version = "0.1.14"
+version = "0.1.15"
 dependencies = [
  "anyhow",
  "crossbeam-channel",
@@ -1761,7 +1761,7 @@ dependencies = [
 
 [[package]]
 name = "geniusclip-setup"
-version = "0.1.14"
+version = "0.1.15"
 dependencies = [
  "embed-resource",
  "serde_json",
