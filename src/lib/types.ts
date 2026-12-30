@@ -62,7 +62,7 @@ export interface Settings {
   /** 'auto' or a code from LANGS in i18n.ts. */
   language: string;
   accent: string;
-  overlay: { enabled: boolean; corner: string; sound: boolean };
+  overlay: { enabled: boolean; corner: string; sound: 'off' | 'games' | 'always' };
   perfOverlay: PerfOverlay;
   lastCheck: OverheadCheck | null;
   autoUpdate: boolean;

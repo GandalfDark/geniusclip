@@ -3,6 +3,8 @@
 //! notifications on Linux.
 
 use crate::i18n::t;
+use crate::settings::SoundWhen;
+use crate::sound::Chime;
 use crate::state::AppState;
 use tauri::{AppHandle, Manager};
 
@@ -105,15 +107,58 @@ fn friendly_error(lang: &str, msg: &str) -> Option<String> {
     Some(t(lang, key).to_string())
 }
 
+/// The sound of a notification: something was saved (or a recording runs),
+/// or a key was pressed to save and nothing was.
+fn chime_of(kind: &str) -> Option<Chime> {
+    match kind {
+        "clip" | "recording" | "screenshot" | "recording-start" => Some(Chime::Saved),
+        "error" | "already-saved" | "replay-off-hint" | "replay-wait" | "replay-paused" => Some(Chime::NotSaved),
+        _ => None,
+    }
+}
+
+fn audible(when: SoundWhen, in_game: bool) -> bool {
+    match when {
+        SoundWhen::Off => false,
+        SoundWhen::Games => in_game,
+        SoundWhen::Always => true,
+    }
+}
+
+/// A fullscreen game is in front. Whether it lets a window of ours be seen
+/// over it Windows doesn't say for sure, so all of them count.
+#[cfg(windows)]
+fn over_a_game() -> bool {
+    use windows::Win32::UI::Shell::{SHQueryUserNotificationState, QUNS_RUNNING_D3D_FULL_SCREEN};
+    geniusclip_engine::game::foreground_fullscreen_game().is_some() || unsafe { SHQueryUserNotificationState() }.is_ok_and(|s| s == QUNS_RUNNING_D3D_FULL_SCREEN)
+}
+
+/// A game runs: where its window is, Wayland doesn't say.
+#[cfg(target_os = "linux")]
+fn over_a_game() -> bool {
+    geniusclip_engine::game::fullscreen_app(0, 0, 0, 0).is_some()
+}
+
 pub fn toast(app: &AppHandle, toast: Toast) {
     let st = app.state::<AppState>();
     let s = st.settings.read().clone();
+    let in_game = over_a_game();
+    let chime = chime_of(&toast.kind).filter(|_| s.overlay.enabled && audible(s.overlay.sound, in_game));
+    // For problem reports: what became of a key press.
+    log::info!(
+        "notification: {}{}{}{}{}",
+        toast.kind,
+        if toast.seconds > 0.0 { format!(" of {:.0} s", toast.seconds) } else { String::new() },
+        if in_game { ", over a fullscreen game" } else { "" },
+        if s.overlay.enabled { "" } else { ", notifications are off" },
+        if chime.is_some() { ", with a sound" } else { "" },
+    );
     // Errors and the answers to the overhead check's button always show.
     if !s.overlay.enabled && toast.kind != "error" && !toast.kind.starts_with("check-") {
         return;
     }
-    if s.overlay.sound && matches!(toast.kind.as_str(), "clip" | "recording" | "screenshot" | "recording-start") {
-        crate::sound::play_saved();
+    if let Some(chime) = chime {
+        crate::sound::play(chime);
     }
     let lang = s.lang();
     let title = toast.title.clone().unwrap_or_else(|| t(lang, &format!("ov.{}", toast.kind)).to_string());
@@ -167,4 +212,31 @@ pub fn toast(app: &AppHandle, toast: Toast) {
 pub fn create(_app: &AppHandle) -> tauri::Result<()> {
     sys::create();
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn saving_is_heard_and_so_is_not_saving() {
+        for kind in ["clip", "recording", "recording-start", "screenshot"] {
+            assert_eq!(chime_of(kind), Some(Chime::Saved), "{kind}");
+        }
+        // What a press of "save clip" that saves nothing ends in.
+        for kind in ["error", "already-saved", "replay-off-hint", "replay-wait", "replay-paused"] {
+            assert_eq!(chime_of(kind), Some(Chime::NotSaved), "{kind}");
+        }
+        for kind in ["replay-on", "replay-off", "disk-low", "copied", "perf-on", "check-aborted", "menu-unavailable"] {
+            assert_eq!(chime_of(kind), None, "{kind}");
+        }
+    }
+
+    #[test]
+    fn in_games_means_only_over_a_game() {
+        let heard = |when| (audible(when, false), audible(when, true));
+        assert_eq!(heard(SoundWhen::Off), (false, false));
+        assert_eq!(heard(SoundWhen::Games), (false, true));
+        assert_eq!(heard(SoundWhen::Always), (true, true));
+    }
 }

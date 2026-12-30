@@ -42,7 +42,41 @@ pub struct OverlaySettings {
     pub enabled: bool,
     /// "top-right" | "top-left" | "bottom-right" | "bottom-left"
     pub corner: String,
-    pub sound: bool,
+    pub sound: SoundWhen,
+}
+
+/// When notifications about saving come with a sound.
+#[derive(Clone, Copy, Debug, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "lowercase")]
+pub enum SoundWhen {
+    Off,
+    /// Over a fullscreen game, where the notification itself may not be seen.
+    Games,
+    Always,
+}
+
+impl<'de> Deserialize<'de> for SoundWhen {
+    /// Up to 0.1.15 it was a switch. On Windows it was off by default, so off
+    /// says nothing about what the user wants in games; on Linux it was on.
+    fn deserialize<D: serde::Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
+        #[derive(Deserialize)]
+        #[serde(untagged)]
+        enum Stored {
+            Switch(bool),
+            When(String),
+        }
+        Ok(match Stored::deserialize(d)? {
+            Stored::Switch(true) => SoundWhen::Always,
+            Stored::Switch(false) if cfg!(target_os = "linux") => SoundWhen::Off,
+            Stored::Switch(false) => SoundWhen::Games,
+            Stored::When(s) => match s.as_str() {
+                "off" => SoundWhen::Off,
+                "games" => SoundWhen::Games,
+                "always" => SoundWhen::Always,
+                _ => return Err(serde::de::Error::unknown_variant(&s, &["off", "games", "always"])),
+            },
+        })
+    }
 }
 
 /// A game's frame rate with and without capture (see `perf::start_check`).
@@ -82,9 +116,11 @@ impl Default for PerfOverlay {
 
 impl Default for OverlaySettings {
     fn default() -> Self {
-        // On Linux notifications can stay hidden behind a fullscreen game:
-        // the sound says that the clip is saved.
-        OverlaySettings { enabled: true, corner: "top-right".into(), sound: cfg!(target_os = "linux") }
+        // Notifications can stay hidden behind a fullscreen game: the sound
+        // says that the clip is saved. On Linux the desktop may hide them
+        // elsewhere too.
+        let sound = if cfg!(target_os = "linux") { SoundWhen::Always } else { SoundWhen::Games };
+        OverlaySettings { enabled: true, corner: "top-right".into(), sound }
     }
 }
 
@@ -510,6 +546,22 @@ mod tests {
         assert_eq!(pick(VENDOR_INTEL, None, false, (1080, 1920), 16384).1, res);
         // RAM unknown: no change.
         assert_eq!(pick(VENDOR_NVIDIA, Some(8192), true, (1920, 1080), 0).3, secs);
+    }
+
+    #[test]
+    fn the_sound_switch_of_older_versions_is_understood() {
+        let sound = |v: &str| Settings::parse(format!(r#"{{"engine": {{}}, "overlay": {{"corner": "top-left", "sound": {v}}}}}"#).as_bytes()).map(|s| s.overlay.sound);
+        let off = if cfg!(target_os = "linux") { SoundWhen::Off } else { SoundWhen::Games };
+        assert_eq!((sound("true").unwrap(), sound("false").unwrap()), (SoundWhen::Always, off));
+        for when in [SoundWhen::Off, SoundWhen::Games, SoundWhen::Always] {
+            assert_eq!(sound(&serde_json::to_string(&when).unwrap()).unwrap(), when);
+        }
+        // Never set: the default. Unknown (a later version's): only this one
+        // value is lost.
+        assert_eq!(Settings::parse(br#"{"engine": {}, "overlay": {}}"#).unwrap().overlay, OverlaySettings::default());
+        assert!(sound("\"later\"").is_err());
+        let kept = Settings::salvage(br#"{"engine": {}, "overlay": {"corner": "top-left", "sound": "later"}}"#).overlay;
+        assert_eq!((kept.corner.as_str(), kept.sound), ("top-left", OverlaySettings::default().sound));
     }
 
     #[test]

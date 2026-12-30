@@ -30,7 +30,6 @@ const ON_LINUX: Partial<Record<TKey, TKey>> = {
   'set.default': 'linux.default',
   'set.autostart': 'linux.autostart',
   'set.voiceSeparateDevice': 'linux.voiceDevice',
-  'set.overlayHint': 'linux.overlayHint',
   'home.waitGameHint': 'linux.waitGameHint',
   'player.openExternal': 'player.openOther',
 };

@@ -208,7 +208,6 @@ const locale: Locale = {
   'set.sortByGame': 'Папка для кожної гри',
 
   'set.overlayEnabled': 'Показувати сповіщення',
-  'set.overlayHint': 'Не видно в ексклюзивному повноекранному режимі',
   'set.corner': 'Кут',
   'set.corner.top-left': 'Вгорі ліворуч',
   'set.corner.top-right': 'Вгорі праворуч',
@@ -216,6 +215,10 @@ const locale: Locale = {
   'set.corner.bottom-right': 'Внизу праворуч',
   'set.preview': 'Показати',
   'set.sound': 'Звук',
+  'set.soundHint': 'В іграх на весь екран сповіщення може бути не видно',
+  'set.soundOff': 'Вимк',
+  'set.soundGames': 'В іграх',
+  'set.soundAlways': 'Завжди',
 
   'set.accent': 'Колір',
   'set.language': 'Мова',

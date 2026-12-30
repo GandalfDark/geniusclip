@@ -862,6 +862,7 @@ pub async fn mic_test(app: AppHandle, on: bool) -> CmdResult<()> {
 pub async fn preview_toast(app: AppHandle) {
     let _ = blocking(move || {
         let game = crate::actions::current_game(&app).name;
+        log::info!("notification preview (nothing is saved):");
         crate::overlay::toast(&app, crate::overlay::Toast { kind: "clip".into(), game, seconds: 300.0, ..Default::default() });
     })
     .await;

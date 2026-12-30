@@ -114,7 +114,7 @@ let settings: Settings = {
   autostart: true,
   language: "auto",
   accent: "violet",
-  overlay: { enabled: true, corner: "top-right", sound: true },
+  overlay: { enabled: true, corner: "top-right", sound: "games" },
   lastCheck: { with: 141.2, without: 144.1, game: "Brawlhalla", date: "2026-10-05" },
   perfOverlay: { enabled: true, style: "line", corner: "top-left", fps: true, gpu: true, cpu: true, clock: true },
   autoUpdate: true,

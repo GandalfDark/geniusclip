@@ -208,7 +208,6 @@ export const strings = {
   'set.sortByGame': 'Папка для каждой игры',
 
   'set.overlayEnabled': 'Показывать уведомления',
-  'set.overlayHint': 'Не видны в эксклюзивном полноэкранном режиме',
   'set.corner': 'Угол',
   'set.corner.top-left': 'Сверху слева',
   'set.corner.top-right': 'Сверху справа',
@@ -216,6 +215,10 @@ export const strings = {
   'set.corner.bottom-right': 'Снизу справа',
   'set.preview': 'Показать',
   'set.sound': 'Звук',
+  'set.soundHint': 'В играх на весь экран уведомление может быть не видно',
+  'set.soundOff': 'Выкл',
+  'set.soundGames': 'В играх',
+  'set.soundAlways': 'Всегда',
 
   'set.accent': 'Цвет',
   'set.language': 'Язык',

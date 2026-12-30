@@ -208,7 +208,6 @@ const locale: Locale = {
   'set.sortByGame': '按游戏分文件夹',
 
   'set.overlayEnabled': '显示通知',
-  'set.overlayHint': '在独占全屏模式下不可见',
   'set.corner': '位置',
   'set.corner.top-left': '左上角',
   'set.corner.top-right': '右上角',
@@ -216,6 +215,10 @@ const locale: Locale = {
   'set.corner.bottom-right': '右下角',
   'set.preview': '预览',
   'set.sound': '提示音',
+  'set.soundHint': '全屏游戏时可能看不到通知',
+  'set.soundOff': '关闭',
+  'set.soundGames': '游戏中',
+  'set.soundAlways': '始终',
 
   'set.accent': '主题色',
   'set.language': '语言',

@@ -590,7 +590,7 @@
     <section id="overlay" in:rise|global={{ delay: cascade(4) }}>
       <h2>{app.t('set.overlay')}</h2>
       <div class="panel body">
-        <Row label={app.t('set.overlayEnabled')} hint={app.t('set.overlayHint')}>
+        <Row label={app.t('set.overlayEnabled')} hint={app.linux ? app.t('linux.overlayHint') : ''}>
           <Switch checked={s.overlay.enabled} onchange={(v) => app.change((x) => (x.overlay.enabled = v))} />
         </Row>
         {#if s.overlay.enabled}
@@ -605,8 +605,16 @@
             </div>
             <button class="btn sm" onclick={() => invoke('preview_toast')}>{app.t('set.preview')}</button>
           </Row>
-          <Row label={app.t('set.sound')}>
-            <Switch checked={s.overlay.sound} onchange={(v) => app.change((x) => (x.overlay.sound = v))} />
+          <Row label={app.t('set.sound')} hint={app.linux ? '' : app.t('set.soundHint')}>
+            <Segmented
+              value={s.overlay.sound}
+              onchange={(v) => app.change((x) => (x.overlay.sound = v), 0)}
+              options={[
+                { value: 'off' as const, label: app.t('set.soundOff') },
+                { value: 'games' as const, label: app.t('set.soundGames') },
+                { value: 'always' as const, label: app.t('set.soundAlways') },
+              ]}
+            />
           </Row>
         {/if}
       </div>

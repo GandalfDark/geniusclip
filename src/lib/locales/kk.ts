@@ -208,7 +208,6 @@ const locale: Locale = {
   'set.sortByGame': 'Әр ойынға жеке қалта',
 
   'set.overlayEnabled': 'Хабарландыруларды көрсету',
-  'set.overlayHint': 'Эксклюзивті толық экран режимінде көрінбейді',
   'set.corner': 'Бұрыш',
   'set.corner.top-left': 'Жоғарғы сол жақ',
   'set.corner.top-right': 'Жоғарғы оң жақ',
@@ -216,6 +215,10 @@ const locale: Locale = {
   'set.corner.bottom-right': 'Төменгі оң жақ',
   'set.preview': 'Көрсету',
   'set.sound': 'Дыбыс',
+  'set.soundHint': 'Толық экранды ойында хабарландыру көрінбеуі мүмкін',
+  'set.soundOff': 'Өшірулі',
+  'set.soundGames': 'Ойындарда',
+  'set.soundAlways': 'Әрқашан',
 
   'set.accent': 'Түс',
   'set.language': 'Тіл',

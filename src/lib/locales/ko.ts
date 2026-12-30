@@ -208,7 +208,6 @@ const locale: Locale = {
   'set.sortByGame': '게임별 폴더 만들기',
 
   'set.overlayEnabled': '알림 표시',
-  'set.overlayHint': '독점 전체 화면에서는 보이지 않아요',
   'set.corner': '위치',
   'set.corner.top-left': '왼쪽 위',
   'set.corner.top-right': '오른쪽 위',
@@ -216,6 +215,10 @@ const locale: Locale = {
   'set.corner.bottom-right': '오른쪽 아래',
   'set.preview': '미리 보기',
   'set.sound': '소리',
+  'set.soundHint': '전체 화면 게임에서는 알림이 보이지 않을 수 있어요',
+  'set.soundOff': '끄기',
+  'set.soundGames': '게임 중',
+  'set.soundAlways': '항상',
 
   'set.accent': '강조 색',
   'set.language': '언어',

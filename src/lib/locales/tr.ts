@@ -208,7 +208,6 @@ const locale: Locale = {
   'set.sortByGame': 'Her oyuna ayrı klasör',
 
   'set.overlayEnabled': 'Bildirimleri göster',
-  'set.overlayHint': 'Özel tam ekran modunda görünmez',
   'set.corner': 'Köşe',
   'set.corner.top-left': 'Sol üst',
   'set.corner.top-right': 'Sağ üst',
@@ -216,6 +215,10 @@ const locale: Locale = {
   'set.corner.bottom-right': 'Sağ alt',
   'set.preview': 'Önizleme',
   'set.sound': 'Ses',
+  'set.soundHint': 'Tam ekran oyunlarda bildirim görünmeyebilir',
+  'set.soundOff': 'Kapalı',
+  'set.soundGames': 'Oyunlarda',
+  'set.soundAlways': 'Her zaman',
 
   'set.accent': 'Renk',
   'set.language': 'Dil',

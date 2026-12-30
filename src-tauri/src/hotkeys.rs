@@ -55,7 +55,8 @@ fn worker(app: &AppHandle) -> &'static Worker {
                 while GetMessageW(&mut msg, None, 0, 0).as_bool() {
                     match msg.message {
                         WM_HOTKEY => {
-                            if let Some((_, action)) = action_of(msg.wParam.0).and_then(|i| ACTIONS.get(i)) {
+                            if let Some((name, action)) = action_of(msg.wParam.0).and_then(|i| ACTIONS.get(i)) {
+                                log::info!("hotkey: {name}");
                                 let (app, action) = (app.clone(), *action);
                                 std::thread::spawn(move || action(&app));
                             }

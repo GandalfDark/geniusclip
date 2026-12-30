@@ -208,7 +208,6 @@ const locale: Locale = {
   'set.sortByGame': 'Ordner pro Spiel',
 
   'set.overlayEnabled': 'Mitteilungen zeigen',
-  'set.overlayHint': 'Im exklusiven Vollbild nicht sichtbar',
   'set.corner': 'Ecke',
   'set.corner.top-left': 'Oben links',
   'set.corner.top-right': 'Oben rechts',
@@ -216,6 +215,10 @@ const locale: Locale = {
   'set.corner.bottom-right': 'Unten rechts',
   'set.preview': 'Vorschau',
   'set.sound': 'Ton',
+  'set.soundHint': 'Über Vollbildspielen ist die Mitteilung eventuell nicht zu sehen',
+  'set.soundOff': 'Aus',
+  'set.soundGames': 'In Spielen',
+  'set.soundAlways': 'Immer',
 
   'set.accent': 'Farbe',
   'set.language': 'Sprache',

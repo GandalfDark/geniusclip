@@ -208,7 +208,6 @@ const locale: Locale = {
   'set.sortByGame': 'ゲームごとにフォルダーを分ける',
 
   'set.overlayEnabled': '通知を表示',
-  'set.overlayHint': '排他的フルスクリーンでは表示されません',
   'set.corner': '表示位置',
   'set.corner.top-left': '左上',
   'set.corner.top-right': '右上',
@@ -216,6 +215,10 @@ const locale: Locale = {
   'set.corner.bottom-right': '右下',
   'set.preview': 'プレビュー',
   'set.sound': 'サウンド',
+  'set.soundHint': '全画面のゲーム中は通知が見えないことがあります',
+  'set.soundOff': 'オフ',
+  'set.soundGames': 'ゲーム中',
+  'set.soundAlways': '常に',
 
   'set.accent': 'アクセントカラー',
   'set.language': '言語',

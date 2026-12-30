@@ -208,7 +208,6 @@ const locale: Locale = {
   'set.sortByGame': 'A folder per game',
 
   'set.overlayEnabled': 'Show notifications',
-  'set.overlayHint': 'Not visible in exclusive fullscreen',
   'set.corner': 'Corner',
   'set.corner.top-left': 'Top left',
   'set.corner.top-right': 'Top right',
@@ -216,6 +215,10 @@ const locale: Locale = {
   'set.corner.bottom-right': 'Bottom right',
   'set.preview': 'Preview',
   'set.sound': 'Sound',
+  'set.soundHint': 'Over a fullscreen game the notification may not be visible',
+  'set.soundOff': 'Off',
+  'set.soundGames': 'In games',
+  'set.soundAlways': 'Always',
 
   'set.accent': 'Color',
   'set.language': 'Language',
