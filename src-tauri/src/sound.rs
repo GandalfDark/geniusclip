@@ -1,33 +1,35 @@
-//! Short synthesized chimes (no assets).
+//! Short synthesized sounds (no assets): soft pops, dry and about a tenth of
+//! a second long.
 
 const RATE: u32 = 44_100;
+const GAIN: f32 = 0.44;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Chime {
-    /// Two soft rising notes.
+    /// A pop that rises.
     Saved,
-    /// Two low falling ones.
+    /// A lower one that falls.
     NotSaved,
 }
 
 impl Chime {
     fn samples(self) -> Vec<f32> {
-        // Frequency and length of the notes, how fast they fade, loudness.
-        let (notes, fade, gain) = match self {
-            Chime::Saved => ([(1046.5f32, 0.075f32), (1568.0, 0.11)], 28.0f32, 0.28f32),
-            Chime::NotSaved => ([(523.25, 0.11), (349.23, 0.17)], 16.0, 0.34),
+        use std::f32::consts::{PI, TAU};
+        // The pitch it starts at and glides to, how fast it fades, its length.
+        let (from, to, fade, secs) = match self {
+            Chime::Saved => (290.0f32, 640.0f32, 42.0f32, 0.09f32),
+            Chime::NotSaved => (430.0, 190.0, 34.0, 0.11),
         };
-        let mut samples = Vec::new();
-        for (freq, dur) in notes {
-            let n = (RATE as f32 * dur) as usize;
-            for i in 0..n {
+        // No clicks: it swells in 4 ms and is let down over the last 18.
+        let ease = |x: f32| 0.5 - 0.5 * (PI * x.clamp(0.0, 1.0)).cos();
+        let mut phase = 0.0;
+        (0..(RATE as f32 * secs) as usize)
+            .map(|i| {
                 let t = i as f32 / RATE as f32;
-                let attack = (t / 0.006).min(1.0);
-                let decay = (-t * fade).exp();
-                samples.push((t * freq * std::f32::consts::TAU).sin() * attack * decay * gain);
-            }
-        }
-        samples
+                phase += TAU * (to + (from - to) * (-t * 48.0).exp()) / RATE as f32;
+                phase.sin() * (-t * fade).exp() * ease(t / 0.004) * ease((secs - t) / 0.018) * GAIN
+            })
+            .collect()
     }
 }
 
@@ -91,5 +93,14 @@ mod tests {
             assert!(samples.len() < RATE as usize / 2 && samples.iter().all(|v| v.abs() < 0.5));
         }
         assert_ne!(wav(Chime::Saved), wav(Chime::NotSaved));
+    }
+
+    /// To listen to them: cargo test --lib chimes_to_files -- --ignored
+    #[test]
+    #[ignore]
+    fn chimes_to_files() {
+        for (name, chime) in [("saved", Chime::Saved), ("not-saved", Chime::NotSaved)] {
+            std::fs::write(format!("{}/../target/chime-{name}.wav", env!("CARGO_MANIFEST_DIR")), wav(chime)).unwrap();
+        }
     }
 }
